@@ -18,6 +18,7 @@ done
 lipo -create build/Flatbed-arm64 build/Flatbed-x86_64 -output "$APP/Contents/MacOS/Flatbed"
 rm build/Flatbed-arm64 build/Flatbed-x86_64
 cp Info.plist "$APP/Contents/Info.plist"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 codesign --force --sign - "$APP"
 
 echo "Done: $(pwd)/$APP"

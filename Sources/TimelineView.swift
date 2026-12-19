@@ -7,7 +7,9 @@ import AVFoundation
 /// - Click or drag anywhere to move the playhead (the range stays put).
 /// - Drag a yellow edge to move the In or Out point.
 /// - Hold ⌥ (Option) and drag to draw a new range.
+/// - Numbered blue markers (M). Dragging snaps to markers and clip joins.
 final class TimelineView: NSView {
+    var markers: [CMTime] = [] { didSet { needsDisplay = true } }
     var duration: CMTime = .zero { didSet { needsDisplay = true } }
     var boundaries: [CMTime] = [] { didSet { needsDisplay = true } }
     var playhead: CMTime = .zero { didSet { needsDisplay = true } }
@@ -23,6 +25,18 @@ final class TimelineView: NSView {
 
     private let inset: CGFloat = 12
     private let edgeGrab: CGFloat = 8
+    private let snapDistance: CGFloat = 8
+
+    /// Pulls a time onto a nearby marker or clip join (within a few pixels).
+    private func snapped(_ t: CMTime) -> CMTime {
+        let x = xPos(for: t)
+        var best: (CMTime, CGFloat)?
+        for c in markers + boundaries {
+            let d = abs(xPos(for: c) - x)
+            if d <= snapDistance, d < (best?.1 ?? .infinity) { best = (c, d) }
+        }
+        return best?.0 ?? t
+    }
 
     private enum Drag { case scrub, edge(isStart: Bool), newRange(anchor: CMTime) }
     private var drag: Drag?
@@ -217,6 +231,22 @@ final class TimelineView: NSView {
             }
         }
 
+        // Markers: a blue line with its number in a little tab.
+        let numberAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 9, weight: .bold),
+            .foregroundColor: NSColor.white,
+        ]
+        for (i, m) in markers.enumerated() where m <= duration {
+            let x = xPos(for: m)
+            NSColor.systemBlue.setFill()
+            NSRect(x: x - 1, y: track.minY, width: 2, height: track.height).fill()
+            let label = NSAttributedString(string: "\(i + 1)", attributes: numberAttrs)
+            let w = max(13, label.size().width + 6)
+            let tab = NSRect(x: x - 1, y: track.minY + 1, width: w, height: 13)
+            NSBezierPath(roundedRect: tab, xRadius: 3, yRadius: 3).fill()
+            label.draw(at: NSPoint(x: tab.minX + (w - label.size().width) / 2, y: tab.minY + 1))
+        }
+
         // Playhead.
         let px = xPos(for: playhead)
         NSColor.systemRed.setFill()
@@ -249,7 +279,7 @@ final class TimelineView: NSView {
     override func mouseDown(with event: NSEvent) {
         guard hasLength else { return }
         let x = convert(event.locationInWindow, from: nil).x
-        let t = time(at: x)
+        let t = snapped(time(at: x))
 
         if let s = selection {
             let d0 = abs(x - xPos(for: s.start)), d1 = abs(x - xPos(for: s.end))
@@ -268,7 +298,7 @@ final class TimelineView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard let drag, hasLength else { return }
-        let t = time(at: convert(event.locationInWindow, from: nil).x)
+        let t = snapped(time(at: convert(event.locationInWindow, from: nil).x))
         let minLength = CMTime(value: 1, timescale: 30)
 
         switch drag {

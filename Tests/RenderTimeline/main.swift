@@ -13,9 +13,11 @@ guard args.count >= 3, let seg = Loader.wholeFile(URL(fileURLWithPath: args[1]))
 // portrait clip filled (cropped).
 var segs = [seg, seg]
 if args.count >= 4, let p = Loader.wholeFile(URL(fileURLWithPath: args[3])) {
+    var fitted = p
+    fitted.fill = false
     var filled = p
     filled.fill = true
-    segs = [seg, p, filled]
+    segs = [seg, fitted, filled]
 }
 let built = Timeline.build(segs)
 
@@ -40,6 +42,7 @@ container.layoutSubtreeIfNeeded()
 view.selection = CMTimeRange(start: CMTime(seconds: 4, preferredTimescale: 600),
                              end: CMTime(seconds: 16, preferredTimescale: 600))
 view.playhead = CMTime(seconds: 7, preferredTimescale: 600)
+view.markers = [2, 12, 25].map { CMTime(seconds: $0, preferredTimescale: 600) }
 
 RunLoop.main.run(until: Date().addingTimeInterval(5))
 container.layoutSubtreeIfNeeded()

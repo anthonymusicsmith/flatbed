@@ -56,6 +56,10 @@ enum MainMenu {
             item("Mark Out  (O)", "markOut:"),
             item("Clear Selection  (Esc)", "clearSelection:"),
             item("Trim to Selection", "trimToSelection:", "t"),
+            sep(),
+            item("Add / Remove Marker  (M)", "toggleMarker:"),
+            item("Previous Marker or Join  (↑)", "jumpToPrevious:"),
+            item("Next Marker or Join  (↓)", "jumpToNext:"),
         ])
         _ = submenu("Clip", [
             item("Fill Frame  (F)", "toggleFill:"),

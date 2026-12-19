@@ -32,15 +32,34 @@ final class VideoDocument: NSDocument {
         onChange?()
     }
 
-    /// Every edit goes through here so it can be undone.
-    func apply(_ new: [Segment], actionName: String) {
-        let old = segments
+    /// Every edit goes through here so it can be undone. Markers ride along
+    /// so they move with the video when you cut or paste.
+    func apply(_ new: [Segment], markers newMarkers: [CMTime]? = nil, actionName: String) {
+        let old = segments, oldMarkers = markers
         undoManager?.registerUndo(withTarget: self) { doc in
-            doc.apply(old, actionName: actionName)
+            doc.apply(old, markers: oldMarkers, actionName: actionName)
         }
         undoManager?.setActionName(actionName)
         segments = Timeline.normalize(new)
+        if let newMarkers { markers = newMarkers.sorted() }
         onChange?()
+    }
+
+    // MARK: - Markers (numbered by position; not written into the video file)
+
+    private(set) var markers: [CMTime] = []
+    var onMarkersChange: (() -> Void)?
+
+    /// Changes only the markers, without reloading the video, so pressing M
+    /// while playing doesn't interrupt playback.
+    func setMarkers(_ new: [CMTime], actionName: String) {
+        let old = markers
+        undoManager?.registerUndo(withTarget: self) { doc in
+            doc.setMarkers(old, actionName: actionName)
+        }
+        undoManager?.setActionName(actionName)
+        markers = new.sorted()
+        onMarkersChange?()
     }
 
     // MARK: - Saving

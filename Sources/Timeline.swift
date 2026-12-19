@@ -21,7 +21,10 @@ enum Loader {
     static func wholeFile(_ url: URL) -> Segment? {
         let a = asset(url)
         guard a.isPlayable, a.duration.isNumeric, a.duration > .zero else { return nil }
-        return Segment(asset: a, range: CMTimeRange(start: .zero, duration: a.duration))
+        // New clips fill the frame by default: the first clip sets the frame
+        // size and everything added after is cropped to match. F flips a clip
+        // back to fitting with black bars.
+        return Segment(asset: a, range: CMTimeRange(start: .zero, duration: a.duration), fill: true)
     }
 }
 

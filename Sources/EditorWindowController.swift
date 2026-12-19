@@ -108,6 +108,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         window.keyHandler = { [weak self] e in self?.handleKey(e) ?? false }
         buildUI()
         document.onChange = { [weak self] in self?.documentChanged() }
+        document.onMarkersChange = { [weak self] in
+            self?.timeline.markers = self?.videoDocument?.markers ?? []
+        }
         document.onSaveProgress = { [weak self] p in self?.showSaveProgress(p) }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30),
                                                       queue: .main) { [weak self] t in
@@ -203,6 +206,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
         timeline.duration = total
         timeline.boundaries = Timeline.boundaries(segments)
+        timeline.markers = (videoDocument?.markers ?? []).filter { $0 <= total }
         timeline.setVideo(built.composition, videoComposition: built.videoComposition)
         if let s = selection, s.end > total { setSelection(nil) }
         placeholder.isHidden = !segments.isEmpty
@@ -256,6 +260,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         switch e.keyCode {
         case 51, 117: deleteSelection(nil)                  // delete, forward delete
         case 53: clearSelection(nil)                        // esc
+        case 126: jumpToPrevious(nil)                       // up arrow
+        case 125: jumpToNext(nil)                           // down arrow
         case 123: step(back: true, big: e.modifierFlags.contains(.shift))
         case 124: step(back: false, big: e.modifierFlags.contains(.shift))
         default:
@@ -264,6 +270,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             case "i": markIn(nil)
             case "o": markOut(nil)
             case "f": toggleFill(nil)
+            case "m": toggleMarker(nil)
             default: return false
             }
         }
@@ -317,15 +324,20 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         let at = now
         setSelection(nil)
         let segs = Timeline.insert(clip, into: doc.segments, at: at)
-        pendingSeek = at + Timeline.duration(clip)
-        doc.apply(segs, actionName: name)
+        let d = Timeline.duration(clip)
+        pendingSeek = at + d
+        let markers = doc.markers.map { $0 > at ? $0 + d : $0 }
+        doc.apply(segs, markers: markers, actionName: name)
     }
 
     private func remove(_ r: CMTimeRange, name: String) {
         guard let doc = videoDocument else { return }
         setSelection(nil)
         pendingSeek = r.start
-        doc.apply(Timeline.remove(doc.segments, r), actionName: name)
+        let markers = doc.markers
+            .filter { !($0 >= r.start && $0 < r.end) }
+            .map { $0 >= r.end ? $0 - r.duration : $0 }
+        doc.apply(Timeline.remove(doc.segments, r), markers: markers, actionName: name)
     }
 
     @objc(selectAll:) func selectEverything(_ sender: Any?) {
@@ -361,7 +373,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         guard let r = selection, let doc = videoDocument else { NSSound.beep(); return }
         setSelection(nil)
         pendingSeek = .zero
-        doc.apply(Timeline.extract(doc.segments, r), actionName: "Trim")
+        let markers = doc.markers.filter { $0 >= r.start && $0 <= r.end }.map { $0 - r.start }
+        doc.apply(Timeline.extract(doc.segments, r), markers: markers, actionName: "Trim")
     }
 
     /// F: flip the clip under the playhead (or every clip the yellow range
@@ -388,6 +401,37 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     private var clipUnderPlayheadFills: Bool {
         guard let i = Timeline.index(at: now, in: segments) else { return false }
         return segments[i].fill
+    }
+
+    // MARK: - Markers
+
+    /// M adds a numbered marker at the playhead, or removes the one it's on.
+    @objc func toggleMarker(_ sender: Any?) {
+        guard let doc = videoDocument, total > .zero else { return }
+        let t = now
+        if let i = doc.markers.firstIndex(where: { abs(($0 - t).seconds) < 0.1 }) {
+            var m = doc.markers
+            m.remove(at: i)
+            doc.setMarkers(m, actionName: "Remove Marker")
+        } else {
+            doc.setMarkers(doc.markers + [t], actionName: "Add Marker")
+        }
+    }
+
+    /// ↑ / ↓ jump to the previous / next marker or clip join.
+    @objc func jumpToPrevious(_ sender: Any?) { jump(forward: false) }
+    @objc func jumpToNext(_ sender: Any?) { jump(forward: true) }
+
+    private func jump(forward: Bool) {
+        guard !segments.isEmpty else { return }
+        let points = Timeline.boundaries(segments) + (videoDocument?.markers ?? [])
+        let t = now
+        let eps = CMTime(value: 1, timescale: 600)
+        let target = forward ? points.filter { $0 > t + eps }.min()
+                             : points.filter { $0 < t - eps }.max()
+        guard let target else { NSSound.beep(); return }
+        player.pause()
+        seek(target)
     }
 
     @objc func toggleLoop(_ sender: Any?) {
