@@ -1,0 +1,50 @@
+name: Build Flatbed for iPhone
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the iPhone simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project FlatbedMobile.xcodeproj -target Flatbed \
+            -sdk iphonesimulator -configuration Debug SYMROOT="$PWD/build/ios" \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build-ios.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/ios/Debug-iphonesimulator/Flatbed.app
+      - name: Show errors
+        if: failure()
+        run: grep -E "error:" build-ios.log | sort -u | head -60 || true
+      - name: Launch in simulator and take a screenshot
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -m1 -E "^ +iPhone [0-9]+ \(" | grep -oE "[0-9A-F-]{36}")
+          echo "Simulator: $UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/ios/Debug-iphonesimulator/Flatbed.app
+          xcrun simctl launch "$UDID" org.flatbed.Flatbed
+          sleep 8
+          xcrun simctl io "$UDID" screenshot iphone.png
+      - name: Save screenshot to the screenshots branch
+        if: github.ref == 'refs/heads/main'
+        run: |
+          mkdir /tmp/shots && cp iphone.png /tmp/shots/
+          git config user.name "Flatbed CI"
+          git config user.email "ci@users.noreply.github.com"
+          git checkout --orphan screenshots
+          git rm -rfq .
+          cp /tmp/shots/iphone.png .
+          git add iphone.png
+          git commit -qm "Simulator screenshot for $GITHUB_SHA"
+          git push -f origin screenshots

@@ -1,2 +1,4 @@
 build/
 .DS_Store
+FlatbedMobile.xcodeproj/
+iOS/Info.plist

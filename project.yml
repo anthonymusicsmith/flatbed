@@ -1,0 +1,35 @@
+# iPhone / iPad app. Generate the Xcode project with:  xcodegen generate
+name: FlatbedMobile
+options:
+  bundleIdPrefix: org.flatbed
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  Flatbed:
+    type: application
+    platform: iOS
+    sources:
+      - path: iOS/Sources
+      - path: Sources/Timeline.swift
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleDisplayName: Flatbed
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        NSPhotoLibraryAddUsageDescription: Flatbed saves your edited videos to your photo library.
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.flatbed.Flatbed
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
