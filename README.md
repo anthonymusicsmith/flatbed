@@ -1,0 +1,41 @@
+# Flatbed
+
+A tiny, free, open source video editor for the Mac, in the spirit of the
+much-missed Shave Video. No projects, no libraries, no export dialog.
+Open a video, cut, copy, paste, save.
+
+Named after the flatbed editing tables film editors used to cut on by hand.
+
+## How it works
+
+- **Open** any video macOS can play (MOV, MP4, M4V and more). Each file gets its own window.
+- **Select** by dragging across the strip under the video, or press **I** and **O** to mark in and out at the playhead.
+- **⌘X / ⌘C** cut or copy the selection. **⌫** deletes it.
+- **⌘V** pastes at the playhead, then leaves the playhead at the end of what you pasted. Press ⌘V again and the next clip goes straight after. That's how you build a compilation.
+- Paste works **between windows**. You can also copy video files in Finder and paste them in, or drag files onto a window.
+- **⌘N** gives you an empty window to paste a compilation into.
+- **⌘S** saves straight back to the file, like a text editor. **⇧⌘S** (Save As) lets you choose a new name and format (MOV, MP4 or M4V).
+- **⌘Z** undoes anything. **⌘T** trims to the selection.
+- **Space** plays and pauses. **← →** step a frame. **⇧← ⇧→** jump a second. **Esc** clears the selection.
+
+Clips with different sizes or orientations (say, an iPhone video pasted into a screen recording) are scaled to fit the first clip's frame.
+
+## Building
+
+You need Apple's free command line tools (`xcode-select --install`), then:
+
+```
+./build.sh
+open build/Flatbed.app
+```
+
+That builds one universal app that runs on both Apple Silicon and Intel Macs, macOS 12 or later.
+
+## Notes
+
+- Saving re-encodes at the highest quality, so long videos take a little while. The progress bar is bottom right.
+- Saving over a file replaces it, just like ⌘S in a text editor. Use Save As to keep the original.
+
+## License
+
+MIT. See `LICENSE`.

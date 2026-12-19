@@ -1,0 +1,404 @@
+import AppKit
+import AVFoundation
+import AVKit
+
+/// Window that grabs the editing keys (I, O, Space, Delete, Esc, arrows)
+/// before the player view does. Letters typed in Save panels are unaffected,
+/// because those are separate windows.
+final class EditorWindow: NSWindow {
+    var keyHandler: ((NSEvent) -> Bool)?
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown,
+           event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           keyHandler?(event) == true {
+            return
+        }
+        super.sendEvent(event)
+    }
+}
+
+/// Accepts video files dragged in from Finder and inserts them at the playhead.
+final class DropView: NSView {
+    var onDrop: (([URL]) -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        registerForDraggedTypes([.fileURL])
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        urls(sender).isEmpty ? [] : .copy
+    }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let u = urls(sender)
+        guard !u.isEmpty else { return false }
+        onDrop?(u)
+        return true
+    }
+    private func urls(_ info: NSDraggingInfo) -> [URL] {
+        info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                            options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+}
+
+/// Cut / copy / paste between windows. Copying inside Flatbed keeps the
+/// clip in memory (instant, nothing re-encoded). If the clipboard instead
+/// holds video files copied in Finder, pasting inserts those files.
+enum Clipboard {
+    private static var segments: [Segment] = []
+    private static var ourChangeCount = -1
+    private static let marker = NSPasteboard.PasteboardType("org.flatbed.clip")
+
+    static func put(_ segs: [Segment]) {
+        segments = segs
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString("Flatbed clip", forType: marker)
+        ourChangeCount = pb.changeCount
+    }
+
+    static func get() -> [Segment]? {
+        let pb = NSPasteboard.general
+        if pb.changeCount == ourChangeCount, !segments.isEmpty { return segments }
+        let urls = pb.readObjects(forClasses: [NSURL.self],
+                                  options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let segs = urls.compactMap(Loader.wholeFile)
+        return segs.isEmpty ? nil : segs
+    }
+
+    static var hasContent: Bool {
+        let pb = NSPasteboard.general
+        if pb.changeCount == ourChangeCount, !segments.isEmpty { return true }
+        return pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+    }
+}
+
+final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
+    private let player = AVPlayer()
+    private let playerView = AVPlayerView(frame: .zero)
+    private let timeline = TimelineView(frame: .zero)
+    private let status = NSTextField(labelWithString: "")
+    private let progress = NSProgressIndicator()
+    private let placeholder = NSTextField(labelWithString: "Paste a clip (⌘V) or drop videos here")
+    private var timeObserver: Any?
+    private var pendingSeek: CMTime?
+    private var isSaving = false
+    private weak var videoDocument: VideoDocument?
+
+    private var inPoint: CMTime? { didSet { timeline.inPoint = inPoint } }
+    private var outPoint: CMTime? { didSet { timeline.outPoint = outPoint } }
+    private var selection: CMTimeRange? { didSet { timeline.selection = selection; updateStatus() } }
+
+    init(document: VideoDocument) {
+        let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 620),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
+        window.minSize = NSSize(width: 480, height: 320)
+        super.init(window: window)
+        videoDocument = document
+        shouldCascadeWindows = true
+        window.delegate = self
+        window.keyHandler = { [weak self] e in self?.handleKey(e) ?? false }
+        buildUI()
+        document.onChange = { [weak self] in self?.documentChanged() }
+        document.onSaveProgress = { [weak self] p in self?.showSaveProgress(p) }
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30),
+                                                      queue: .main) { [weak self] t in
+            self?.timeline.playhead = t
+            self?.updateStatus()
+        }
+        reload(keepTime: .zero)
+        window.center()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func buildUI() {
+        guard let window else { return }
+        let content = DropView(frame: .zero)
+        content.wantsLayer = true
+        content.onDrop = { [weak self] urls in self?.insertFiles(urls) }
+        window.contentView = content
+
+        playerView.player = player
+        playerView.controlsStyle = .inline
+        playerView.showsFrameSteppingButtons = true
+
+        placeholder.font = .systemFont(ofSize: 18, weight: .medium)
+        placeholder.textColor = .secondaryLabelColor
+
+        status.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        status.textColor = .secondaryLabelColor
+        status.lineBreakMode = .byTruncatingTail
+
+        progress.style = .bar
+        progress.isIndeterminate = false
+        progress.minValue = 0
+        progress.maxValue = 1
+        progress.isHidden = true
+
+        timeline.onSeek = { [weak self] t in self?.seek(t) }
+        timeline.onSelect = { [weak self] r in self?.setSelection(r) }
+
+        for v in [playerView, placeholder, timeline, status, progress] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            playerView.topAnchor.constraint(equalTo: content.topAnchor),
+            playerView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            playerView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            playerView.bottomAnchor.constraint(equalTo: timeline.topAnchor),
+
+            placeholder.centerXAnchor.constraint(equalTo: playerView.centerXAnchor),
+            placeholder.centerYAnchor.constraint(equalTo: playerView.centerYAnchor),
+
+            timeline.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            timeline.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            timeline.heightAnchor.constraint(equalToConstant: 56),
+            timeline.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
+
+            status.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
+            status.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -6),
+            status.trailingAnchor.constraint(lessThanOrEqualTo: progress.leadingAnchor, constant: -8),
+
+            progress.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
+            progress.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+            progress.widthAnchor.constraint(equalToConstant: 160),
+        ])
+    }
+
+    // MARK: - Showing the document
+
+    private var segments: [Segment] { videoDocument?.segments ?? [] }
+    private var total: CMTime { Timeline.duration(segments) }
+
+    private var now: CMTime {
+        let t = player.currentTime()
+        return t.isNumeric ? min(max(t, .zero), total) : .zero
+    }
+
+    private func documentChanged() {
+        reload(keepTime: pendingSeek ?? now)
+        pendingSeek = nil
+    }
+
+    private func reload(keepTime: CMTime) {
+        let built = Timeline.build(segments)
+        let item = AVPlayerItem(asset: built.composition)
+        item.videoComposition = built.videoComposition
+        player.replaceCurrentItem(with: item)
+
+        timeline.duration = total
+        timeline.boundaries = Timeline.boundaries(segments)
+        if let s = selection, s.end > total { setSelection(nil) }
+        if let i = inPoint, i > total { inPoint = nil }
+        if let o = outPoint, o > total { outPoint = nil }
+        placeholder.isHidden = !segments.isEmpty
+        seek(min(keepTime, total))
+    }
+
+    private func seek(_ t: CMTime) {
+        player.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
+        timeline.playhead = t
+        updateStatus()
+    }
+
+    private func setSelection(_ r: CMTimeRange?) {
+        selection = r
+        inPoint = r?.start
+        outPoint = r?.end
+    }
+
+    private func updateStatus() {
+        guard !isSaving else { return }
+        guard !segments.isEmpty else { status.stringValue = ""; return }
+        var s = "\(Self.format(now)) / \(Self.format(total))"
+        if let r = selection {
+            s += "     Selection \(Self.format(r.start)) – \(Self.format(r.end))  (\(Self.format(r.duration)))"
+        } else if let i = inPoint {
+            s += "     In \(Self.format(i))"
+        }
+        if segments.count > 1 { s += "     \(segments.count) clips" }
+        status.stringValue = s
+    }
+
+    private func showSaveProgress(_ p: Float?) {
+        if let p {
+            isSaving = true
+            progress.isHidden = false
+            progress.doubleValue = Double(p)
+            status.stringValue = "Saving… \(Int(p * 100))%"
+        } else {
+            isSaving = false
+            progress.isHidden = true
+            updateStatus()
+        }
+    }
+
+    static func format(_ t: CMTime) -> String {
+        let secs = t.isNumeric ? max(0, t.seconds) : 0
+        let m = Int(secs) / 60
+        return String(format: "%d:%05.2f", m, secs - Double(m * 60))
+    }
+
+    // MARK: - Keys
+
+    private func handleKey(_ e: NSEvent) -> Bool {
+        switch e.keyCode {
+        case 51, 117: deleteSelection(nil)                  // delete, forward delete
+        case 53: clearSelection(nil)                        // esc
+        case 123: step(back: true, big: e.modifierFlags.contains(.shift))
+        case 124: step(back: false, big: e.modifierFlags.contains(.shift))
+        default:
+            switch e.charactersIgnoringModifiers?.lowercased() {
+            case " ": togglePlay(nil)
+            case "i": markIn(nil)
+            case "o": markOut(nil)
+            default: return false
+            }
+        }
+        return true
+    }
+
+    private func step(back: Bool, big: Bool) {
+        player.pause()
+        if big {
+            let delta = CMTime(seconds: 1, preferredTimescale: 600)
+            seek(back ? max(.zero, now - delta) : min(total, now + delta))
+        } else {
+            player.currentItem?.step(byCount: back ? -1 : 1)
+        }
+    }
+
+    // MARK: - Editing
+
+    @objc(copy:) func copyClip(_ sender: Any?) {
+        guard let r = selection else { NSSound.beep(); return }
+        Clipboard.put(Timeline.extract(segments, r))
+    }
+
+    @objc(cut:) func cutClip(_ sender: Any?) {
+        guard let r = selection else { NSSound.beep(); return }
+        Clipboard.put(Timeline.extract(segments, r))
+        remove(r, name: "Cut")
+    }
+
+    @objc func deleteSelection(_ sender: Any?) {
+        guard let r = selection else { NSSound.beep(); return }
+        remove(r, name: "Delete")
+    }
+
+    /// Pastes at the playhead (or over the selection), then parks the
+    /// playhead at the end of what was pasted, so pressing ⌘V again
+    /// keeps adding clips one after another.
+    @objc(paste:) func pasteClip(_ sender: Any?) {
+        guard let clip = Clipboard.get() else { NSSound.beep(); return }
+        insert(clip, name: "Paste")
+    }
+
+    func insertFiles(_ urls: [URL]) {
+        let segs = urls.compactMap(Loader.wholeFile)
+        guard !segs.isEmpty else { NSSound.beep(); return }
+        insert(segs, name: "Insert")
+    }
+
+    private func insert(_ clip: [Segment], name: String) {
+        guard let doc = videoDocument else { return }
+        var segs = doc.segments
+        var at = now
+        if let r = selection {
+            segs = Timeline.remove(segs, r)
+            at = r.start
+            setSelection(nil)
+        }
+        segs = Timeline.insert(clip, into: segs, at: at)
+        pendingSeek = at + Timeline.duration(clip)
+        doc.apply(segs, actionName: name)
+    }
+
+    private func remove(_ r: CMTimeRange, name: String) {
+        guard let doc = videoDocument else { return }
+        setSelection(nil)
+        pendingSeek = r.start
+        doc.apply(Timeline.remove(doc.segments, r), actionName: name)
+    }
+
+    @objc(selectAll:) func selectEverything(_ sender: Any?) {
+        guard total > .zero else { return }
+        setSelection(CMTimeRange(start: .zero, duration: total))
+    }
+
+    @objc func markIn(_ sender: Any?) {
+        guard total > .zero else { return }
+        let t = now
+        inPoint = t
+        if let o = outPoint, o > t {
+            selection = CMTimeRange(start: t, end: o)
+        } else {
+            outPoint = nil
+            selection = nil
+        }
+    }
+
+    @objc func markOut(_ sender: Any?) {
+        guard total > .zero else { return }
+        let t = now
+        let i = inPoint ?? .zero
+        guard t > i else { NSSound.beep(); return }
+        inPoint = i
+        outPoint = t
+        selection = CMTimeRange(start: i, end: t)
+    }
+
+    @objc func clearSelection(_ sender: Any?) {
+        setSelection(nil)
+    }
+
+    @objc func trimToSelection(_ sender: Any?) {
+        guard let r = selection, let doc = videoDocument else { NSSound.beep(); return }
+        setSelection(nil)
+        pendingSeek = .zero
+        doc.apply(Timeline.extract(doc.segments, r), actionName: "Trim")
+    }
+
+    @objc func togglePlay(_ sender: Any?) {
+        if player.rate == 0 {
+            if now >= total { seek(.zero) }
+            player.play()
+        } else {
+            player.pause()
+        }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case Selector(("copy:")), Selector(("cut:")),
+             #selector(deleteSelection(_:)), #selector(trimToSelection(_:)):
+            return selection != nil
+        case Selector(("paste:")):
+            return Clipboard.hasContent
+        case Selector(("selectAll:")), #selector(markIn(_:)), #selector(markOut(_:)),
+             #selector(togglePlay(_:)):
+            return !segments.isEmpty
+        case #selector(clearSelection(_:)):
+            return selection != nil || inPoint != nil
+        default:
+            return true
+        }
+    }
+
+    // MARK: - Window
+
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
+        videoDocument?.undoManager
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        player.pause()
+        if let o = timeObserver { player.removeTimeObserver(o) }
+        timeObserver = nil
+        player.replaceCurrentItem(with: nil)
+    }
+}

@@ -1,0 +1,179 @@
+import AVFoundation
+
+/// One piece of a video: a time range taken from a source file.
+/// A document is just an ordered list of these, so cut / copy / paste
+/// are simple list operations and nothing is re-encoded until you save.
+struct Segment {
+    let asset: AVAsset
+    let range: CMTimeRange
+    var duration: CMTime { range.duration }
+}
+
+enum Loader {
+    static func asset(_ url: URL) -> AVURLAsset {
+        AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+    }
+
+    /// A whole file as a single segment, or nil if AVFoundation can't play it.
+    static func wholeFile(_ url: URL) -> Segment? {
+        let a = asset(url)
+        guard a.isPlayable, a.duration.isNumeric, a.duration > .zero else { return nil }
+        return Segment(asset: a, range: CMTimeRange(start: .zero, duration: a.duration))
+    }
+}
+
+enum Timeline {
+    static func duration(_ segs: [Segment]) -> CMTime {
+        segs.reduce(CMTime.zero) { $0 + $1.duration }
+    }
+
+    /// Start time of every segment, plus the end of the last one.
+    static func boundaries(_ segs: [Segment]) -> [CMTime] {
+        var out: [CMTime] = [.zero]
+        var cursor = CMTime.zero
+        for s in segs { cursor = cursor + s.duration; out.append(cursor) }
+        return out
+    }
+
+    static func split(_ segs: [Segment], at t: CMTime) -> (left: [Segment], right: [Segment]) {
+        var left: [Segment] = [], right: [Segment] = []
+        var cursor = CMTime.zero
+        for s in segs {
+            let end = cursor + s.duration
+            if end <= t {
+                left.append(s)
+            } else if cursor >= t {
+                right.append(s)
+            } else {
+                let offset = t - cursor
+                left.append(Segment(asset: s.asset,
+                                    range: CMTimeRange(start: s.range.start, duration: offset)))
+                right.append(Segment(asset: s.asset,
+                                     range: CMTimeRange(start: s.range.start + offset,
+                                                        duration: s.duration - offset)))
+            }
+            cursor = end
+        }
+        return (left, right)
+    }
+
+    static func extract(_ segs: [Segment], _ r: CMTimeRange) -> [Segment] {
+        split(split(segs, at: r.start).right, at: r.duration).left
+    }
+
+    static func remove(_ segs: [Segment], _ r: CMTimeRange) -> [Segment] {
+        split(segs, at: r.start).left + split(segs, at: r.end).right
+    }
+
+    static func insert(_ clip: [Segment], into segs: [Segment], at t: CMTime) -> [Segment] {
+        let parts = split(segs, at: t)
+        return parts.left + clip + parts.right
+    }
+
+    /// Drop empty pieces and glue back together neighbours that came from
+    /// the same file and follow on from each other.
+    static func normalize(_ segs: [Segment]) -> [Segment] {
+        var out: [Segment] = []
+        for s in segs where s.duration > .zero {
+            if let last = out.last, last.asset === s.asset, last.range.end == s.range.start {
+                out[out.count - 1] = Segment(asset: s.asset,
+                                             range: CMTimeRange(start: last.range.start, end: s.range.end))
+            } else {
+                out.append(s)
+            }
+        }
+        return out
+    }
+
+    // MARK: - Building something AVFoundation can play and save
+
+    struct Built {
+        let composition: AVMutableComposition
+        let videoComposition: AVMutableVideoComposition?
+    }
+
+    /// Lays the segments end to end. Video alternates between two tracks so
+    /// each clip keeps its own rotation and is scaled to fit the frame size
+    /// of the first clip (handy when mixing iPhone and screen recordings).
+    static func build(_ segs: [Segment]) -> Built {
+        let comp = AVMutableComposition()
+        var videoTracks: [AVMutableCompositionTrack] = []
+        let audioTrack = comp.addMutableTrack(withMediaType: .audio,
+                                              preferredTrackID: kCMPersistentTrackID_Invalid)
+        var instructions: [AVMutableVideoCompositionInstruction] = []
+        var renderSize: CGSize?
+        var frameDuration = CMTime(value: 1, timescale: 30)
+        var hasAudio = false
+        var cursor = CMTime.zero
+
+        for (i, s) in segs.enumerated() {
+            let instruction = AVMutableVideoCompositionInstruction()
+            instruction.timeRange = CMTimeRange(start: cursor, duration: s.duration)
+
+            if let src = s.asset.tracks(withMediaType: .video).first {
+                if renderSize == nil {
+                    let size = orientedSize(src)
+                    renderSize = CGSize(width: max(2, size.width.rounded()),
+                                        height: max(2, size.height.rounded()))
+                    let fps = src.nominalFrameRate
+                    if fps > 1 { frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps.rounded())) }
+                }
+                while videoTracks.count <= i % 2,
+                      let t = comp.addMutableTrack(withMediaType: .video,
+                                                   preferredTrackID: kCMPersistentTrackID_Invalid) {
+                    videoTracks.append(t)
+                }
+                let usable = s.range.intersection(src.timeRange)
+                if videoTracks.count > i % 2, !usable.isEmpty {
+                    let track = videoTracks[i % 2]
+                    let at = cursor + (usable.start - s.range.start)
+                    if (try? track.insertTimeRange(usable, of: src, at: at)) != nil {
+                        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+                        layer.setTransform(fitTransform(src, into: renderSize!), at: cursor)
+                        instruction.layerInstructions = [layer]
+                    }
+                }
+            }
+
+            if let audioTrack, let src = s.asset.tracks(withMediaType: .audio).first {
+                let usable = s.range.intersection(src.timeRange)
+                if !usable.isEmpty {
+                    let at = cursor + (usable.start - s.range.start)
+                    if (try? audioTrack.insertTimeRange(usable, of: src, at: at)) != nil { hasAudio = true }
+                }
+            }
+
+            instructions.append(instruction)
+            cursor = cursor + s.duration
+        }
+
+        if !hasAudio, let audioTrack { comp.removeTrack(audioTrack) }
+
+        var videoComposition: AVMutableVideoComposition?
+        if let renderSize, !videoTracks.isEmpty {
+            let vc = AVMutableVideoComposition()
+            vc.renderSize = renderSize
+            vc.frameDuration = frameDuration
+            vc.instructions = instructions
+            videoComposition = vc
+        }
+        return Built(composition: comp, videoComposition: videoComposition)
+    }
+
+    static func orientedSize(_ track: AVAssetTrack) -> CGSize {
+        let r = CGRect(origin: .zero, size: track.naturalSize).applying(track.preferredTransform)
+        return CGSize(width: abs(r.width), height: abs(r.height))
+    }
+
+    static func fitTransform(_ track: AVAssetTrack, into size: CGSize) -> CGAffineTransform {
+        let r = CGRect(origin: .zero, size: track.naturalSize).applying(track.preferredTransform)
+        guard r.width > 0, r.height > 0 else { return track.preferredTransform }
+        let scale = min(size.width / r.width, size.height / r.height)
+        let dx = (size.width - r.width * scale) / 2
+        let dy = (size.height - r.height * scale) / 2
+        return track.preferredTransform
+            .concatenating(CGAffineTransform(translationX: -r.minX, y: -r.minY))
+            .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+            .concatenating(CGAffineTransform(translationX: dx, y: dy))
+    }
+}

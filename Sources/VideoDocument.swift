@@ -1,0 +1,120 @@
+import AppKit
+import AVFoundation
+
+/// A video window's contents. Behaves like a text document:
+/// ⌘S writes the edit straight back to the file, Save As picks a new
+/// name and format. No projects, no libraries, no export dialog.
+@objc(VideoDocument)
+final class VideoDocument: NSDocument {
+    private(set) var segments: [Segment] = []
+    private var snapshotForSave: [Segment] = []
+
+    var onChange: (() -> Void)?
+    var onSaveProgress: ((Float?) -> Void)?
+
+    override class var autosavesInPlace: Bool { false }
+    override class var preservesVersions: Bool { false }
+
+    override func makeWindowControllers() {
+        addWindowController(EditorWindowController(document: self))
+    }
+
+    override func read(from url: URL, ofType typeName: String) throws {
+        guard let whole = Loader.wholeFile(url) else {
+            throw Self.error("Flatbed can't open “\(url.lastPathComponent)”. It may be a format macOS can't play.")
+        }
+        segments = [whole]
+    }
+
+    override func revert(toContentsOf url: URL, ofType typeName: String) throws {
+        try super.revert(toContentsOf: url, ofType: typeName)
+        undoManager?.removeAllActions()
+        onChange?()
+    }
+
+    /// Every edit goes through here so it can be undone.
+    func apply(_ new: [Segment], actionName: String) {
+        let old = segments
+        undoManager?.registerUndo(withTarget: self) { doc in
+            doc.apply(old, actionName: actionName)
+        }
+        undoManager?.setActionName(actionName)
+        segments = Timeline.normalize(new)
+        onChange?()
+    }
+
+    // MARK: - Saving
+
+    override func canAsynchronouslyWrite(to url: URL, ofType typeName: String,
+                                         for saveOperation: NSDocument.SaveOperationType) -> Bool { true }
+
+    override func save(to url: URL, ofType typeName: String,
+                       for saveOperation: NSDocument.SaveOperationType,
+                       completionHandler: @escaping (Error?) -> Void) {
+        snapshotForSave = segments
+        super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
+            if error == nil, saveOperation != .saveToOperation {
+                DispatchQueue.main.async { self?.reloadAfterSave(url) }
+            }
+            completionHandler(error)
+        }
+    }
+
+    override func writeSafely(to url: URL, ofType typeName: String,
+                              for saveOperation: NSDocument.SaveOperationType) throws {
+        let segs = snapshotForSave
+        guard !segs.isEmpty else {
+            throw Self.error("There's nothing to save yet. Paste or drop some video in first.")
+        }
+        unblockUserInteraction()
+
+        let built = Timeline.build(segs)
+        guard let session = AVAssetExportSession(asset: built.composition,
+                                                 presetName: AVAssetExportPresetHighestQuality) else {
+            throw Self.error("macOS couldn't set up the save for this video.")
+        }
+        let wanted = AVFileType(rawValue: typeName)
+        let fileType: AVFileType = session.supportedFileTypes.contains(wanted) ? wanted : .mov
+
+        // Write next to the destination first, then swap it in, so the
+        // original is never half-overwritten if something goes wrong.
+        let fm = FileManager.default
+        let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
+        let tmp = url.deletingLastPathComponent().appendingPathComponent(
+            ".\(url.deletingPathExtension().lastPathComponent)-flatbed-\(UUID().uuidString).\(ext)")
+
+        session.outputURL = tmp
+        session.outputFileType = fileType
+        session.videoComposition = built.videoComposition
+
+        let done = DispatchSemaphore(value: 0)
+        session.exportAsynchronously { done.signal() }
+        while done.wait(timeout: .now() + 0.2) == .timedOut {
+            let p = session.progress
+            DispatchQueue.main.async { self.onSaveProgress?(p) }
+        }
+        DispatchQueue.main.async { self.onSaveProgress?(nil) }
+
+        guard session.status == .completed else {
+            try? fm.removeItem(at: tmp)
+            throw session.error ?? Self.error("Saving didn't finish.")
+        }
+        if fm.fileExists(atPath: url.path) {
+            _ = try fm.replaceItemAt(url, withItemAt: tmp)
+        } else {
+            try fm.moveItem(at: tmp, to: url)
+        }
+    }
+
+    /// After a save the window shows the file that's now on disk.
+    private func reloadAfterSave(_ url: URL) {
+        guard let whole = Loader.wholeFile(url) else { return }
+        segments = [whole]
+        undoManager?.removeAllActions()
+        onChange?()
+    }
+
+    static func error(_ message: String) -> NSError {
+        NSError(domain: "Flatbed", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+}

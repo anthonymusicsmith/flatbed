@@ -1,0 +1,80 @@
+import AppKit
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+enum MainMenu {
+    static func build() -> NSMenu {
+        let main = NSMenu()
+
+        func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
+            let menu = NSMenu(title: title)
+            items.forEach(menu.addItem)
+            let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            top.submenu = menu
+            main.addItem(top)
+            return menu
+        }
+        func item(_ title: String, _ action: String, _ key: String = "",
+                  _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: Selector((action)), keyEquivalent: key)
+            i.keyEquivalentModifierMask = mods
+            return i
+        }
+        let sep = { NSMenuItem.separator() }
+
+        _ = submenu("Flatbed", [
+            item("About Flatbed", "orderFrontStandardAboutPanel:"),
+            sep(),
+            item("Hide Flatbed", "hide:", "h"),
+            item("Hide Others", "hideOtherApplications:", "h", [.command, .option]),
+            item("Show All", "unhideAllApplications:"),
+            sep(),
+            item("Quit Flatbed", "terminate:", "q"),
+        ])
+        _ = submenu("File", [
+            item("New", "newDocument:", "n"),
+            item("Open…", "openDocument:", "o"),
+            sep(),
+            item("Close", "performClose:", "w"),
+            item("Save", "saveDocument:", "s"),
+            item("Save As…", "saveDocumentAs:", "s", [.command, .shift]),
+            item("Revert to Saved", "revertDocumentToSaved:"),
+        ])
+        _ = submenu("Edit", [
+            item("Undo", "undo:", "z"),
+            item("Redo", "redo:", "z", [.command, .shift]),
+            sep(),
+            item("Cut", "cut:", "x"),
+            item("Copy", "copy:", "c"),
+            item("Paste", "paste:", "v"),
+            item("Delete  (⌫)", "deleteSelection:"),
+            item("Select All", "selectAll:", "a"),
+            sep(),
+            item("Mark In  (I)", "markIn:"),
+            item("Mark Out  (O)", "markOut:"),
+            item("Clear Selection  (Esc)", "clearSelection:"),
+            item("Trim to Selection", "trimToSelection:", "t"),
+        ])
+        _ = submenu("View", [
+            item("Play / Pause  (Space)", "togglePlay:"),
+            item("Enter Full Screen", "toggleFullScreen:", "f", [.command, .control]),
+        ])
+        let windowMenu = submenu("Window", [
+            item("Minimize", "performMiniaturize:", "m"),
+            item("Zoom", "performZoom:"),
+            sep(),
+            item("Bring All to Front", "arrangeInFront:"),
+        ])
+        NSApplication.shared.windowsMenu = windowMenu
+        return main
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.mainMenu = MainMenu.build()
+app.run()
