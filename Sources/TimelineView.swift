@@ -1,91 +1,285 @@
 import AppKit
 import AVFoundation
 
-/// The thin strip under the video: one coloured block per clip, the
-/// selection, the in/out marks and the playhead. Click to jump, drag to select.
+/// The strip under the video: a filmstrip of frames, thin lines where clips
+/// join, the yellow In/Out range and the red playhead.
+///
+/// - Click or drag anywhere to move the playhead (the range stays put).
+/// - Drag a yellow edge to move the In or Out point.
+/// - Hold ⌥ (Option) and drag to draw a new range.
 final class TimelineView: NSView {
     var duration: CMTime = .zero { didSet { needsDisplay = true } }
     var boundaries: [CMTime] = [] { didSet { needsDisplay = true } }
     var playhead: CMTime = .zero { didSet { needsDisplay = true } }
-    var selection: CMTimeRange? { didSet { needsDisplay = true } }
-    var inPoint: CMTime? { didSet { needsDisplay = true } }
-    var outPoint: CMTime? { didSet { needsDisplay = true } }
+    var selection: CMTimeRange? {
+        didSet {
+            needsDisplay = true
+            window?.invalidateCursorRects(for: self)
+        }
+    }
 
     var onSeek: ((CMTime) -> Void)?
     var onSelect: ((CMTimeRange?) -> Void)?
 
     private let inset: CGFloat = 12
-    private var dragStart: CMTime?
-    private var dragged = false
+    private let edgeGrab: CGFloat = 8
+
+    private enum Drag { case scrub, edge(isStart: Bool), newRange(anchor: CMTime) }
+    private var drag: Drag?
+
+    // Filmstrip
+    private var asset: AVAsset?
+    private var videoComposition: AVVideoComposition?
+    private var generator: AVAssetImageGenerator?
+    private var thumbs: [Int: CGImage] = [:]
+    private var thumbTimes: [CMTime] = []
+    private var thumbWidth: CGFloat = 0
+    private var generation = 0
+    private var pendingRefresh = false
 
     override var isFlipped: Bool { true }
-
     private var hasLength: Bool { duration.isNumeric && duration.seconds > 0 }
+    private var track: NSRect { bounds.insetBy(dx: inset, dy: 10) }
+
+    // MARK: - Geometry
 
     private func xPos(for t: CMTime) -> CGFloat {
-        guard hasLength else { return inset }
+        guard hasLength else { return track.minX }
         let f = max(0, min(1, t.seconds / duration.seconds))
-        return inset + CGFloat(f) * (bounds.width - 2 * inset)
+        return track.minX + CGFloat(f) * track.width
     }
 
     private func time(at x: CGFloat) -> CMTime {
-        guard hasLength, bounds.width > 2 * inset else { return .zero }
-        let f = max(0, min(1, Double((x - inset) / (bounds.width - 2 * inset))))
+        guard hasLength, track.width > 0 else { return .zero }
+        let f = max(0, min(1, Double((x - track.minX) / track.width)))
         return CMTime(seconds: f * duration.seconds, preferredTimescale: 600)
     }
 
+    // MARK: - Filmstrip
+
+    func setVideo(_ asset: AVAsset, videoComposition: AVVideoComposition?) {
+        self.asset = asset
+        self.videoComposition = videoComposition
+        scheduleThumbnailRefresh()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = abs(newSize.width - frame.width) > 1
+        super.setFrameSize(newSize)
+        if changed { scheduleThumbnailRefresh() }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        scheduleThumbnailRefresh()
+    }
+
+    /// Coalesces bursts of resizes and edits into one refresh.
+    private func scheduleThumbnailRefresh() {
+        guard !pendingRefresh else { return }
+        pendingRefresh = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.pendingRefresh = false
+            self?.refreshThumbnails()
+        }
+    }
+
+    private func refreshThumbnails() {
+        generator?.cancelAllCGImageGeneration()
+        generator = nil
+        generation += 1
+        thumbs = [:]
+        thumbTimes = []
+        needsDisplay = true
+
+        guard let asset, let videoComposition, hasLength, track.width > 20 else { return }
+        let size = videoComposition.renderSize
+        let aspect = size.height > 0 ? size.width / size.height : 16.0 / 9.0
+        let h = track.height
+        let count = max(1, Int(ceil(track.width / max(24, h * aspect))))
+        thumbWidth = track.width / CGFloat(count)
+
+        let total = duration.seconds
+        thumbTimes = (0..<count).map { i in
+            CMTime(seconds: (Double(i) + 0.5) / Double(count) * total, preferredTimescale: 600)
+        }
+
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.videoComposition = videoComposition
+        gen.appliesPreferredTrackTransform = true
+        let scale = window?.backingScaleFactor ?? 2
+        gen.maximumSize = CGSize(width: thumbWidth * scale, height: h * scale)
+        let slack = CMTime(seconds: max(0.05, total / Double(count) / 2), preferredTimescale: 600)
+        gen.requestedTimeToleranceBefore = slack
+        gen.requestedTimeToleranceAfter = slack
+        generator = gen
+
+        let myGeneration = generation
+        let times = thumbTimes
+        gen.generateCGImagesAsynchronously(forTimes: times.map { NSValue(time: $0) }) {
+            [weak self] requested, image, _, result, _ in
+            guard result == .succeeded, let image else { return }
+            DispatchQueue.main.async {
+                guard let self, self.generation == myGeneration,
+                      let i = times.firstIndex(where: { $0 == requested }) else { return }
+                self.thumbs[i] = image
+                self.needsDisplay = true
+            }
+        }
+    }
+
+    // MARK: - Drawing
+
     override func draw(_ dirtyRect: NSRect) {
-        let track = bounds.insetBy(dx: inset, dy: 12)
-        NSColor.black.withAlphaComponent(0.25).setFill()
-        NSBezierPath(roundedRect: track, xRadius: 4, yRadius: 4).fill()
+        let track = self.track
+        let trackPath = NSBezierPath(roundedRect: track, xRadius: 4, yRadius: 4)
+        NSColor.black.withAlphaComponent(0.35).setFill()
+        trackPath.fill()
         guard hasLength else { return }
 
-        let colours = [NSColor.systemBlue.withAlphaComponent(0.6),
-                       NSColor.systemTeal.withAlphaComponent(0.6)]
-        if boundaries.count > 1 {
-            for i in 0..<(boundaries.count - 1) {
-                let x0 = xPos(for: boundaries[i]), x1 = xPos(for: boundaries[i + 1])
-                colours[i % 2].setFill()
-                NSRect(x: x0, y: track.minY, width: max(1, x1 - x0), height: track.height).fill()
+        // Filmstrip, clipped to the rounded track.
+        NSGraphicsContext.saveGraphicsState()
+        trackPath.addClip()
+        if let ctx = NSGraphicsContext.current?.cgContext, !thumbTimes.isEmpty {
+            for i in 0..<thumbTimes.count {
+                let r = NSRect(x: track.minX + CGFloat(i) * thumbWidth, y: track.minY,
+                               width: thumbWidth, height: track.height)
+                if let img = thumbs[i] {
+                    // Flipped view: draw the image upright.
+                    ctx.saveGState()
+                    ctx.translateBy(x: r.minX, y: r.maxY)
+                    ctx.scaleBy(x: 1, y: -1)
+                    ctx.draw(img, in: aspectFill(CGSize(width: img.width, height: img.height),
+                                                 into: CGRect(origin: .zero, size: r.size)))
+                    ctx.restoreGState()
+                } else {
+                    NSColor.darkGray.withAlphaComponent(0.6).setFill()
+                    r.insetBy(dx: 0.5, dy: 0).fill()
+                }
+            }
+        } else {
+            NSColor.systemBlue.withAlphaComponent(0.5).setFill()
+            track.fill()
+        }
+
+        // Where clips join.
+        if boundaries.count > 2 {
+            for t in boundaries.dropFirst().dropLast() {
+                let x = xPos(for: t)
+                NSColor.black.setFill()
+                NSRect(x: x - 1.5, y: track.minY, width: 3, height: track.height).fill()
+                NSColor.white.withAlphaComponent(0.9).setFill()
+                NSRect(x: x - 0.5, y: track.minY, width: 1, height: track.height).fill()
             }
         }
 
+        // Dim everything outside the range so the selection pops.
         if let s = selection {
-            let r = NSRect(x: xPos(for: s.start), y: 4,
-                           width: max(1, xPos(for: s.end) - xPos(for: s.start)), height: bounds.height - 8)
-            NSColor.controlAccentColor.withAlphaComponent(0.35).setFill()
-            r.fill()
-            NSColor.controlAccentColor.setStroke()
-            NSBezierPath(rect: r).stroke()
+            let x0 = xPos(for: s.start), x1 = xPos(for: s.end)
+            NSColor.black.withAlphaComponent(0.45).setFill()
+            NSRect(x: track.minX, y: track.minY, width: max(0, x0 - track.minX), height: track.height).fill()
+            NSRect(x: x1, y: track.minY, width: max(0, track.maxX - x1), height: track.height).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        // The yellow box, with chunky grab handles on each edge.
+        if let s = selection {
+            let x0 = xPos(for: s.start), x1 = max(xPos(for: s.end), x0 + 2)
+            let box = NSRect(x: x0, y: track.minY - 4, width: x1 - x0, height: track.height + 8)
+            let yellow = NSColor.systemYellow
+            let path = NSBezierPath(roundedRect: box.insetBy(dx: 1.5, dy: 1.5), xRadius: 4, yRadius: 4)
+            path.lineWidth = 3
+            yellow.setStroke()
+            path.stroke()
+            yellow.setFill()
+            for x in [x0, x1 - 6] {
+                NSBezierPath(roundedRect: NSRect(x: x, y: box.minY, width: 6, height: box.height),
+                             xRadius: 2, yRadius: 2).fill()
+            }
+            // Little grip lines on the handles.
+            NSColor.black.withAlphaComponent(0.5).setFill()
+            for x in [x0 + 2.5, x1 - 3.5] {
+                NSRect(x: x, y: box.midY - 6, width: 1, height: 12).fill()
+            }
         }
 
-        NSColor.systemYellow.setFill()
-        for t in [inPoint, outPoint].compactMap({ $0 }) {
-            NSRect(x: xPos(for: t) - 1, y: 4, width: 2, height: bounds.height - 8).fill()
-        }
-
+        // Playhead.
+        let px = xPos(for: playhead)
         NSColor.systemRed.setFill()
-        NSRect(x: xPos(for: playhead) - 1, y: 2, width: 2, height: bounds.height - 4).fill()
+        NSRect(x: px - 1, y: 1, width: 2, height: bounds.height - 2).fill()
+        let tri = NSBezierPath()
+        tri.move(to: NSPoint(x: px - 5, y: 1))
+        tri.line(to: NSPoint(x: px + 5, y: 1))
+        tri.line(to: NSPoint(x: px, y: 7))
+        tri.close()
+        tri.fill()
+    }
+
+    private func aspectFill(_ image: CGSize, into r: CGRect) -> CGRect {
+        guard image.width > 0, image.height > 0 else { return r }
+        let s = max(r.width / image.width, r.height / image.height)
+        let w = image.width * s, h = image.height * s
+        return CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h)
+    }
+
+    // MARK: - Mouse
+
+    override func resetCursorRects() {
+        guard let s = selection, hasLength else { return }
+        for x in [xPos(for: s.start), xPos(for: s.end)] {
+            addCursorRect(NSRect(x: x - edgeGrab, y: 0, width: edgeGrab * 2, height: bounds.height),
+                          cursor: .resizeLeftRight)
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
-        let t = time(at: convert(event.locationInWindow, from: nil).x)
-        dragStart = t
-        dragged = false
+        guard hasLength else { return }
+        let x = convert(event.locationInWindow, from: nil).x
+        let t = time(at: x)
+
+        if let s = selection {
+            let d0 = abs(x - xPos(for: s.start)), d1 = abs(x - xPos(for: s.end))
+            if min(d0, d1) <= edgeGrab {
+                drag = .edge(isStart: d0 <= d1)
+                return
+            }
+        }
+        if event.modifierFlags.contains(.option) {
+            drag = .newRange(anchor: t)
+        } else {
+            drag = .scrub
+        }
         onSeek?(t)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let start = dragStart else { return }
+        guard let drag, hasLength else { return }
         let t = time(at: convert(event.locationInWindow, from: nil).x)
-        dragged = true
-        let a = min(start, t), b = max(start, t)
-        onSelect?(b > a ? CMTimeRange(start: a, end: b) : nil)
-        onSeek?(t)
+        let minLength = CMTime(value: 1, timescale: 30)
+
+        switch drag {
+        case .scrub:
+            onSeek?(t)
+        case .newRange(let anchor):
+            let a = min(anchor, t), b = max(anchor, t)
+            onSelect?(b > a ? CMTimeRange(start: a, end: b) : nil)
+            onSeek?(t)
+        case .edge(let isStart):
+            guard let s = selection else { return }
+            if isStart {
+                let start = max(.zero, min(t, s.end - minLength))
+                onSelect?(CMTimeRange(start: start, end: s.end))
+                onSeek?(start)
+            } else {
+                let end = min(duration, max(t, s.start + minLength))
+                onSelect?(CMTimeRange(start: s.start, end: end))
+                onSeek?(end)
+            }
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
-        if !dragged { onSelect?(nil) }
-        dragStart = nil
+        drag = nil
+        window?.invalidateCursorRects(for: self)
     }
 }

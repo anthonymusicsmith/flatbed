@@ -86,8 +86,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     private var isSaving = false
     private weak var videoDocument: VideoDocument?
 
-    private var inPoint: CMTime? { didSet { timeline.inPoint = inPoint } }
-    private var outPoint: CMTime? { didSet { timeline.outPoint = outPoint } }
+    /// The yellow range. I and O set its edges, Final Cut style.
     private var selection: CMTimeRange? { didSet { timeline.selection = selection; updateStatus() } }
 
     init(document: VideoDocument) {
@@ -156,7 +155,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
             timeline.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             timeline.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            timeline.heightAnchor.constraint(equalToConstant: 56),
+            timeline.heightAnchor.constraint(equalToConstant: 76),
             timeline.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
 
             status.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
@@ -192,9 +191,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
         timeline.duration = total
         timeline.boundaries = Timeline.boundaries(segments)
+        timeline.setVideo(built.composition, videoComposition: built.videoComposition)
         if let s = selection, s.end > total { setSelection(nil) }
-        if let i = inPoint, i > total { inPoint = nil }
-        if let o = outPoint, o > total { outPoint = nil }
         placeholder.isHidden = !segments.isEmpty
         seek(min(keepTime, total))
     }
@@ -207,8 +205,6 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     private func setSelection(_ r: CMTimeRange?) {
         selection = r
-        inPoint = r?.start
-        outPoint = r?.end
     }
 
     private func updateStatus() {
@@ -216,9 +212,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         guard !segments.isEmpty else { status.stringValue = ""; return }
         var s = "\(Self.format(now)) / \(Self.format(total))"
         if let r = selection {
-            s += "     Selection \(Self.format(r.start)) – \(Self.format(r.end))  (\(Self.format(r.duration)))"
-        } else if let i = inPoint {
-            s += "     In \(Self.format(i))"
+            s += "     In \(Self.format(r.start))   Out \(Self.format(r.end))   (\(Self.format(r.duration)))"
         }
         if segments.count > 1 { s += "     \(segments.count) clips" }
         status.stringValue = s
@@ -306,14 +300,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     private func insert(_ clip: [Segment], name: String) {
         guard let doc = videoDocument else { return }
-        var segs = doc.segments
-        var at = now
-        if let r = selection {
-            segs = Timeline.remove(segs, r)
-            at = r.start
-            setSelection(nil)
-        }
-        segs = Timeline.insert(clip, into: segs, at: at)
+        let at = now
+        setSelection(nil)
+        let segs = Timeline.insert(clip, into: doc.segments, at: at)
         pendingSeek = at + Timeline.duration(clip)
         doc.apply(segs, actionName: name)
     }
@@ -332,24 +321,22 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     @objc func markIn(_ sender: Any?) {
         guard total > .zero else { return }
-        let t = now
-        inPoint = t
-        if let o = outPoint, o > t {
-            selection = CMTimeRange(start: t, end: o)
-        } else {
-            outPoint = nil
-            selection = nil
-        }
+        // Like Final Cut: In starts the range at the playhead and keeps the
+        // current Out (or runs to the end if the Out would come first).
+        let t = min(now, total)
+        guard t < total else { NSSound.beep(); return }
+        var end = selection?.end ?? total
+        if end <= t { end = total }
+        selection = CMTimeRange(start: t, end: end)
     }
 
     @objc func markOut(_ sender: Any?) {
         guard total > .zero else { return }
-        let t = now
-        let i = inPoint ?? .zero
-        guard t > i else { NSSound.beep(); return }
-        inPoint = i
-        outPoint = t
-        selection = CMTimeRange(start: i, end: t)
+        let t = min(now, total)
+        guard t > .zero else { NSSound.beep(); return }
+        var start = selection?.start ?? .zero
+        if start >= t { start = .zero }
+        selection = CMTimeRange(start: start, end: t)
     }
 
     @objc func clearSelection(_ sender: Any?) {
@@ -383,7 +370,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
              #selector(togglePlay(_:)):
             return !segments.isEmpty
         case #selector(clearSelection(_:)):
-            return selection != nil || inPoint != nil
+            return selection != nil
         default:
             return true
         }

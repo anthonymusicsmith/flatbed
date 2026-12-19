@@ -9,9 +9,10 @@ Named after the flatbed editing tables film editors used to cut on by hand.
 ## How it works
 
 - **Open** any video macOS can play (MOV, MP4, M4V and more). Each file gets its own window.
-- **Select** by dragging across the strip under the video, or press **I** and **O** to mark in and out at the playhead.
+- The strip under the video is a **filmstrip** of frames, with a line wherever two clips join.
+- Press **I** and **O** to mark in and out at the playhead. The range shows as a **yellow box**. Drag its edges to adjust, like Final Cut. Clicking the strip moves the playhead without losing your range. **⌥-drag** draws a new range.
 - **⌘X / ⌘C** cut or copy the selection. **⌫** deletes it.
-- **⌘V** pastes at the playhead, then leaves the playhead at the end of what you pasted. Press ⌘V again and the next clip goes straight after. That's how you build a compilation.
+- **⌘V** pastes at the playhead (never over your selection), then leaves the playhead at the end of what you pasted. Press ⌘V again and the next clip goes straight after. That's how you build a compilation.
 - Paste works **between windows**. You can also copy video files in Finder and paste them in, or drag files onto a window.
 - **⌘N** gives you an empty window to paste a compilation into.
 - **⌘S** saves straight back to the file, like a text editor. **⇧⌘S** (Save As) lets you choose a new name and format (MOV, MP4 or M4V).
