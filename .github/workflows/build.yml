@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-latest
@@ -21,3 +24,13 @@ jobs:
         with:
           name: Flatbed-dmg
           path: build/Flatbed.dmg
+      - name: Publish latest build as a release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create latest build/Flatbed.dmg \
+            --title "Flatbed (latest build)" \
+            --notes "Download Flatbed.dmg, open it, and drag Flatbed into Applications. First launch: right-click Flatbed and choose Open." \
+            --target "$GITHUB_SHA"
