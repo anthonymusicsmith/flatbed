@@ -20,6 +20,8 @@ Named after the flatbed editing tables film editors used to cut on by hand.
 - **⌘L** turns on loop playback: it repeats the yellow range, or the whole video if nothing is selected. You can drag the yellow edges while it loops.
 - The first video sets the frame size. Clips you add after are **cropped to fill** it automatically, no questions asked. Press **F** on a clip to switch it to fit with black bars instead (and F again to go back). With a yellow range, F does every clip the range touches.
 - **M** drops a numbered marker at the playhead (M on a marker removes it). Dragging the playhead or the yellow edges snaps to markers and clip joins. **↑ / ↓** jump to the previous / next marker or join.
+- As soon as there's a marker, a **marker list** slides in on the left. Click one to jump there; right-click to remove it. The current marker stays highlighted as you play.
+- Markers are **saved with the file** (as a hidden attribute, so the video itself isn't touched). If only markers changed, ⌘S saves instantly with no re-encode.
 - **Space** plays and pauses. **← →** step a frame. **⇧← ⇧→** jump a second. **Esc** clears the selection.
 
 Clips with different sizes or orientations (say, an iPhone video pasted into a screen recording) are scaled to fit the first clip's frame.

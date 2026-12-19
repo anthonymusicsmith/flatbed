@@ -8,6 +8,7 @@ import AVFoundation
 final class VideoDocument: NSDocument {
     private(set) var segments: [Segment] = []
     private var snapshotForSave: [Segment] = []
+    private var markersForSave: [CMTime] = []
 
     var onChange: (() -> Void)?
     var onSaveProgress: ((Float?) -> Void)?
@@ -24,6 +25,7 @@ final class VideoDocument: NSDocument {
             throw Self.error("Flatbed can't open “\(url.lastPathComponent)”. It may be a format macOS can't play.")
         }
         segments = [whole]
+        markers = MarkerStore.load(url)
     }
 
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
@@ -71,6 +73,7 @@ final class VideoDocument: NSDocument {
                        for saveOperation: NSDocument.SaveOperationType,
                        completionHandler: @escaping (Error?) -> Void) {
         snapshotForSave = segments
+        markersForSave = markers
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
             if error == nil, saveOperation != .saveToOperation {
                 DispatchQueue.main.async { self?.reloadAfterSave(url) }
@@ -86,6 +89,16 @@ final class VideoDocument: NSDocument {
             throw Self.error("There's nothing to save yet. Paste or drop some video in first.")
         }
         unblockUserInteraction()
+        let markers = markersForSave
+
+        // Only markers changed? Then don't re-encode, just store them.
+        if saveOperation == .saveOperation, segs.count == 1,
+           let source = segs[0].asset as? AVURLAsset,
+           source.url.standardizedFileURL == url.standardizedFileURL,
+           segs[0].range.start == .zero, segs[0].range.duration == source.duration {
+            MarkerStore.save(markers, to: url)
+            return
+        }
 
         let built = Timeline.build(segs)
         guard let session = AVAssetExportSession(asset: built.composition,
@@ -123,6 +136,7 @@ final class VideoDocument: NSDocument {
         } else {
             try fm.moveItem(at: tmp, to: url)
         }
+        MarkerStore.save(markers, to: url)
     }
 
     /// After a save the window shows the file that's now on disk.
@@ -135,5 +149,29 @@ final class VideoDocument: NSDocument {
 
     static func error(_ message: String) -> NSError {
         NSError(domain: "Flatbed", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+}
+
+/// Markers are kept with the video file as a hidden file attribute, so they
+/// come back when you reopen it on this Mac without changing the video.
+enum MarkerStore {
+    private static let name = "org.flatbed.markers"
+
+    static func load(_ url: URL) -> [CMTime] {
+        let len = getxattr(url.path, name, nil, 0, 0, 0)
+        guard len > 0 else { return [] }
+        var data = Data(count: len)
+        let read = data.withUnsafeMutableBytes { getxattr(url.path, name, $0.baseAddress, len, 0, 0) }
+        guard read == len, let secs = try? JSONDecoder().decode([Double].self, from: data) else { return [] }
+        return secs.map { CMTime(seconds: $0, preferredTimescale: 600) }.sorted()
+    }
+
+    static func save(_ markers: [CMTime], to url: URL) {
+        if markers.isEmpty {
+            removexattr(url.path, name, 0)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(markers.map { $0.seconds }) else { return }
+        _ = data.withUnsafeBytes { setxattr(url.path, name, $0.baseAddress, data.count, 0, 0) }
     }
 }

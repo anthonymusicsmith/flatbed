@@ -74,7 +74,8 @@ enum Clipboard {
     }
 }
 
-final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
+final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
+                                    NSTableViewDataSource, NSTableViewDelegate {
     private let player = AVPlayer()
     private let playerView = AVPlayerView(frame: .zero)
     private let timeline = TimelineView(frame: .zero)
@@ -83,6 +84,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     private let placeholder = NSTextField(labelWithString: "Paste a clip (⌘V) or drop videos here")
     private var timeObserver: Any?
     private var pendingSeek: CMTime?
+
+    // Marker sidebar: slides in on the left whenever there are markers.
+    private let markerTable = NSTableView()
+    private let markerScroll = NSScrollView()
+    private var sidebarWidth: NSLayoutConstraint?
+    private var highlightedMarker = -1
+    private var markers: [CMTime] { videoDocument?.markers ?? [] }
     private var isSaving = false
     private weak var videoDocument: VideoDocument?
 
@@ -110,12 +118,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         document.onChange = { [weak self] in self?.documentChanged() }
         document.onMarkersChange = { [weak self] in
             self?.timeline.markers = self?.videoDocument?.markers ?? []
+            self?.updateMarkerSidebar()
         }
         document.onSaveProgress = { [weak self] p in self?.showSaveProgress(p) }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30),
                                                       queue: .main) { [weak self] t in
             self?.timeline.playhead = t
             self?.updateStatus()
+            self?.highlightCurrentMarker()
         }
         reload(keepTime: .zero)
         window.center()
@@ -150,13 +160,33 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         timeline.onSeek = { [weak self] t in self?.seek(t) }
         timeline.onSelect = { [weak self] r in self?.setSelection(r) }
 
-        for v in [playerView, placeholder, timeline, status, progress] as [NSView] {
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("marker"))
+        column.title = "Markers"
+        markerTable.addTableColumn(column)
+        markerTable.dataSource = self
+        markerTable.delegate = self
+        markerTable.rowHeight = 22
+        markerTable.target = self
+        markerTable.action = #selector(markerRowClicked(_:))
+        markerTable.usesAlternatingRowBackgroundColors = true
+        let rowMenu = NSMenu()
+        rowMenu.addItem(NSMenuItem(title: "Remove Marker", action: #selector(removeClickedMarker(_:)),
+                                   keyEquivalent: ""))
+        markerTable.menu = rowMenu
+        markerScroll.documentView = markerTable
+        markerScroll.hasVerticalScroller = true
+        markerScroll.isHidden = true
+
+        for v in [markerScroll, playerView, placeholder, timeline, status, progress] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
         }
         NSLayoutConstraint.activate([
             playerView.topAnchor.constraint(equalTo: content.topAnchor),
-            playerView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            markerScroll.topAnchor.constraint(equalTo: content.topAnchor),
+            markerScroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            markerScroll.bottomAnchor.constraint(equalTo: timeline.topAnchor),
+            playerView.leadingAnchor.constraint(equalTo: markerScroll.trailingAnchor),
             playerView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             playerView.bottomAnchor.constraint(equalTo: timeline.topAnchor),
 
@@ -176,6 +206,81 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             progress.centerYAnchor.constraint(equalTo: status.centerYAnchor),
             progress.widthAnchor.constraint(equalToConstant: 160),
         ])
+        let width = markerScroll.widthAnchor.constraint(equalToConstant: 0)
+        width.isActive = true
+        sidebarWidth = width
+    }
+
+    // MARK: - Marker sidebar
+
+    private func updateMarkerSidebar() {
+        markerTable.reloadData()
+        highlightedMarker = -1
+        highlightCurrentMarker()
+        let show = !markers.isEmpty
+        guard show == markerScroll.isHidden else { return }
+        if show { markerScroll.isHidden = false }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.2
+            sidebarWidth?.animator().constant = show ? 150 : 0
+        }, completionHandler: { [weak self] in
+            if !show { self?.markerScroll.isHidden = true }
+        })
+    }
+
+    /// Highlights the marker the playhead is on or has most recently passed.
+    private func highlightCurrentMarker() {
+        guard !markers.isEmpty else { return }
+        let t = now + CMTime(value: 1, timescale: 600)
+        let i = markers.lastIndex(where: { $0 <= t }) ?? -1
+        guard i != highlightedMarker else { return }
+        highlightedMarker = i
+        if i >= 0 {
+            markerTable.selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false)
+            markerTable.scrollRowToVisible(i)
+        } else {
+            markerTable.deselectAll(nil)
+        }
+    }
+
+    @objc private func markerRowClicked(_ sender: Any?) {
+        let row = markerTable.clickedRow
+        guard row >= 0, row < markers.count else { return }
+        seek(markers[row])
+        highlightedMarker = row
+    }
+
+    @objc private func removeClickedMarker(_ sender: Any?) {
+        let row = markerTable.clickedRow
+        guard let doc = videoDocument, row >= 0, row < markers.count else { return }
+        var m = doc.markers
+        m.remove(at: row)
+        doc.setMarkers(m, actionName: "Remove Marker")
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { markers.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let id = NSUserInterfaceItemIdentifier("markerCell")
+        let cell = (tableView.makeView(withIdentifier: id, owner: self) as? NSTableCellView) ?? {
+            let c = NSTableCellView()
+            c.identifier = id
+            let label = NSTextField(labelWithString: "")
+            label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            c.addSubview(label)
+            c.textField = label
+            NSLayoutConstraint.activate([
+                label.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 6),
+                label.trailingAnchor.constraint(lessThanOrEqualTo: c.trailingAnchor, constant: -4),
+                label.centerYAnchor.constraint(equalTo: c.centerYAnchor),
+            ])
+            return c
+        }()
+        if row < markers.count {
+            cell.textField?.stringValue = "\(row + 1)    \(Self.format(markers[row]))"
+        }
+        return cell
     }
 
     // MARK: - Showing the document
@@ -207,6 +312,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         timeline.duration = total
         timeline.boundaries = Timeline.boundaries(segments)
         timeline.markers = (videoDocument?.markers ?? []).filter { $0 <= total }
+        updateMarkerSidebar()
         timeline.setVideo(built.composition, videoComposition: built.videoComposition)
         if let s = selection, s.end > total { setSelection(nil) }
         placeholder.isHidden = !segments.isEmpty
