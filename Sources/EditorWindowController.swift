@@ -74,10 +74,75 @@ enum Clipboard {
     }
 }
 
+/// Sits over the video. When the clip under the playhead is cropped (filled),
+/// dragging the picture slides it to choose which part stays in frame;
+/// double-click re-centres it. Otherwise clicks pass straight through.
+final class CropDragView: NSView {
+    var canDrag: ((NSPoint) -> Bool)?
+    var onBegin: (() -> Bool)?
+    var onDrag: ((CGSize) -> Void)?
+    var onEnd: (() -> Void)?
+    var onReset: (() -> Void)?
+    private var start: NSPoint?
+    private var showingHand = false
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let p = convert(point, from: superview)
+        guard bounds.contains(p), canDrag?(p) == true else { return nil }
+        return self
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero,
+                                       options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if canDrag?(p) == true {
+            NSCursor.openHand.set()
+            showingHand = true
+        } else if showingHand {
+            NSCursor.arrow.set()
+            showingHand = false
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if showingHand { NSCursor.arrow.set(); showingHand = false }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 { onReset?(); return }
+        guard onBegin?() == true else { return }
+        start = convert(event.locationInWindow, from: nil)
+        NSCursor.closedHand.set()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let s = start else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        onDrag?(CGSize(width: p.x - s.x, height: -(p.y - s.y)))   // +y = dragged down
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard start != nil else { return }
+        start = nil
+        NSCursor.openHand.set()
+        onEnd?()
+    }
+}
+
 final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
                                     NSTableViewDataSource, NSTableViewDelegate {
     private let player = AVPlayer()
     private let playerView = AVPlayerView(frame: .zero)
+    private let cropOverlay = CropDragView(frame: .zero)
+    private var renderSize: CGSize = .zero
+    private var cropDrag: (index: Int, start: CGPoint, segs: [Segment], latest: CGPoint)?
     private let timeline = TimelineView(frame: .zero)
     private let status = NSTextField(labelWithString: "")
     private let progress = NSProgressIndicator()
@@ -177,7 +242,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         markerScroll.hasVerticalScroller = true
         markerScroll.isHidden = true
 
-        for v in [markerScroll, playerView, placeholder, timeline, status, progress] as [NSView] {
+        cropOverlay.canDrag = { [weak self] p in self?.canDragCrop(at: p) ?? false }
+        cropOverlay.onBegin = { [weak self] in self?.beginCropDrag() ?? false }
+        cropOverlay.onDrag = { [weak self] d in self?.cropDragged(by: d) }
+        cropOverlay.onEnd = { [weak self] in self?.endCropDrag() }
+        cropOverlay.onReset = { [weak self] in self?.recentreCrop() }
+
+        for v in [markerScroll, playerView, cropOverlay, placeholder, timeline, status, progress] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
         }
@@ -189,6 +260,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             playerView.leadingAnchor.constraint(equalTo: markerScroll.trailingAnchor),
             playerView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             playerView.bottomAnchor.constraint(equalTo: timeline.topAnchor),
+
+            cropOverlay.topAnchor.constraint(equalTo: playerView.topAnchor),
+            cropOverlay.leadingAnchor.constraint(equalTo: playerView.leadingAnchor),
+            cropOverlay.trailingAnchor.constraint(equalTo: playerView.trailingAnchor),
+            cropOverlay.bottomAnchor.constraint(equalTo: playerView.bottomAnchor, constant: -60),
 
             placeholder.centerXAnchor.constraint(equalTo: playerView.centerXAnchor),
             placeholder.centerYAnchor.constraint(equalTo: playerView.centerYAnchor),
@@ -209,6 +285,64 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         let width = markerScroll.widthAnchor.constraint(equalToConstant: 0)
         width.isActive = true
         sidebarWidth = width
+    }
+
+    // MARK: - Dragging a crop
+
+    /// The clip under the playhead, if it's cropped with room to slide.
+    private func croppableClipIndex() -> Int? {
+        guard renderSize.width > 0, let i = Timeline.index(at: now, in: segments) else { return nil }
+        let ov = Timeline.cropOverflow(segments[i], renderSize: renderSize)
+        return (ov.width > 1 || ov.height > 1) ? i : nil
+    }
+
+    private func canDragCrop(at p: NSPoint) -> Bool {
+        guard croppableClipIndex() != nil else { return false }
+        return playerView.videoBounds.contains(cropOverlay.convert(p, to: playerView))
+    }
+
+    private func beginCropDrag() -> Bool {
+        guard let i = croppableClipIndex() else { return false }
+        player.pause()
+        cropDrag = (i, segments[i].cropOffset, segments, segments[i].cropOffset)
+        return true
+    }
+
+    private func cropDragged(by delta: CGSize) {
+        guard var d = cropDrag else { return }
+        let shown = playerView.videoBounds
+        guard renderSize.width > 0, shown.width > 0 else { return }
+        let k = shown.width / renderSize.width                  // screen points per output pixel
+        let ov = Timeline.cropOverflow(d.segs[d.index], renderSize: renderSize)
+        var off = d.start
+        if ov.width > 0 { off.x = max(-1, min(1, d.start.x + (delta.width / k) / (ov.width / 2))) }
+        if ov.height > 0 { off.y = max(-1, min(1, d.start.y + (delta.height / k) / (ov.height / 2))) }
+        d.latest = off
+        cropDrag = d
+        // Live preview: swap in a new frame layout without reloading the video.
+        var segs = d.segs
+        segs[d.index].cropOffset = off
+        player.currentItem?.videoComposition = Timeline.build(segs).videoComposition
+        player.seek(to: now, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    private func endCropDrag() {
+        guard let d = cropDrag, let doc = videoDocument else { return }
+        cropDrag = nil
+        guard d.latest != d.start else { return }
+        var segs = d.segs
+        segs[d.index].cropOffset = d.latest
+        pendingSeek = now
+        doc.apply(segs, actionName: "Move Crop")
+    }
+
+    private func recentreCrop() {
+        guard let doc = videoDocument, let i = croppableClipIndex(),
+              segments[i].cropOffset != .zero else { return }
+        var segs = doc.segments
+        segs[i].cropOffset = .zero
+        pendingSeek = now
+        doc.apply(segs, actionName: "Centre Crop")
     }
 
     // MARK: - Marker sidebar
@@ -302,6 +436,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         let built = Timeline.build(segments)
         let item = AVPlayerItem(asset: built.composition)
         item.videoComposition = built.videoComposition
+        renderSize = built.videoComposition?.renderSize ?? .zero
         player.replaceCurrentItem(with: item)
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(

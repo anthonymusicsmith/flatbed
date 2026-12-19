@@ -9,6 +9,9 @@ struct Segment {
     /// Fill the frame (crop the edges) instead of fitting inside it with
     /// black bars. Set per clip, so each clip can be cropped on its own.
     var fill: Bool = false
+    /// Which part of a filled clip stays in frame: -1…1 on each axis, 0 is
+    /// centred. +x shows more of the left side, +y more of the top.
+    var cropOffset: CGPoint = .zero
     var duration: CMTime { range.duration }
 }
 
@@ -54,11 +57,11 @@ enum Timeline {
                 let offset = t - cursor
                 left.append(Segment(asset: s.asset,
                                     range: CMTimeRange(start: s.range.start, duration: offset),
-                                    fill: s.fill))
+                                    fill: s.fill, cropOffset: s.cropOffset))
                 right.append(Segment(asset: s.asset,
                                      range: CMTimeRange(start: s.range.start + offset,
                                                         duration: s.duration - offset),
-                                     fill: s.fill))
+                                     fill: s.fill, cropOffset: s.cropOffset))
             }
             cursor = end
         }
@@ -107,10 +110,11 @@ enum Timeline {
         var out: [Segment] = []
         for s in segs where s.duration > .zero {
             if let last = out.last, last.asset === s.asset, last.fill == s.fill,
+               last.cropOffset == s.cropOffset,
                last.range.end == s.range.start {
                 out[out.count - 1] = Segment(asset: s.asset,
                                              range: CMTimeRange(start: last.range.start, end: s.range.end),
-                                             fill: s.fill)
+                                             fill: s.fill, cropOffset: s.cropOffset)
             } else {
                 out.append(s)
             }
@@ -162,7 +166,7 @@ enum Timeline {
                     let at = cursor + (usable.start - s.range.start)
                     if (try? track.insertTimeRange(usable, of: src, at: at)) != nil {
                         let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
-                        layer.setTransform(fitTransform(src, into: renderSize!, fill: s.fill), at: cursor)
+                        layer.setTransform(fitTransform(src, into: renderSize!, fill: s.fill, offset: s.cropOffset), at: cursor)
                         instruction.layerInstructions = [layer]
                     }
                 }
@@ -198,16 +202,32 @@ enum Timeline {
         return CGSize(width: abs(r.width), height: abs(r.height))
     }
 
-    static func fitTransform(_ track: AVAssetTrack, into size: CGSize, fill: Bool = false) -> CGAffineTransform {
+    static func fitTransform(_ track: AVAssetTrack, into size: CGSize, fill: Bool = false,
+                             offset: CGPoint = .zero) -> CGAffineTransform {
         let r = CGRect(origin: .zero, size: track.naturalSize).applying(track.preferredTransform)
         guard r.width > 0, r.height > 0 else { return track.preferredTransform }
         let scale = fill ? max(size.width / r.width, size.height / r.height)
                          : min(size.width / r.width, size.height / r.height)
-        let dx = (size.width - r.width * scale) / 2
-        let dy = (size.height - r.height * scale) / 2
+        // Centred by default; a crop offset slides the picture within the
+        // part that overflows the frame (only when filling).
+        let ox = fill ? max(-1, min(1, offset.x)) : 0
+        let oy = fill ? max(-1, min(1, offset.y)) : 0
+        let dx = (size.width - r.width * scale) / 2 * (1 - ox)
+        let dy = (size.height - r.height * scale) / 2 * (1 - oy)
         return track.preferredTransform
             .concatenating(CGAffineTransform(translationX: -r.minX, y: -r.minY))
             .concatenating(CGAffineTransform(scaleX: scale, y: scale))
             .concatenating(CGAffineTransform(translationX: dx, y: dy))
+    }
+
+    /// How far (in output pixels) a filled clip overflows the frame on each
+    /// axis, i.e. how much room there is to slide it. Zero when fitting.
+    static func cropOverflow(_ seg: Segment, renderSize: CGSize) -> CGSize {
+        guard seg.fill, let track = seg.asset.tracks(withMediaType: .video).first else { return .zero }
+        let r = orientedSize(track)
+        guard r.width > 0, r.height > 0 else { return .zero }
+        let scale = max(renderSize.width / r.width, renderSize.height / r.height)
+        return CGSize(width: max(0, r.width * scale - renderSize.width),
+                      height: max(0, r.height * scale - renderSize.height))
     }
 }
