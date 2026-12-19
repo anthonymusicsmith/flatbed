@@ -63,10 +63,22 @@ final class TimelineView: NSView {
         scheduleThumbnailRefresh()
     }
 
+    /// Width the current filmstrip was laid out for. Whenever the real width
+    /// differs (first layout, window resize), the frames are fetched again.
+    private var filmstripWidth: CGFloat = -1
+
+    override func layout() {
+        super.layout()
+        refreshIfWidthChanged()
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
-        let changed = abs(newSize.width - frame.width) > 1
         super.setFrameSize(newSize)
-        if changed { scheduleThumbnailRefresh() }
+        refreshIfWidthChanged()
+    }
+
+    private func refreshIfWidthChanged() {
+        if asset != nil, abs(track.width - filmstripWidth) > 1 { scheduleThumbnailRefresh() }
     }
 
     override func viewDidChangeBackingProperties() {
@@ -93,6 +105,7 @@ final class TimelineView: NSView {
         needsDisplay = true
 
         guard let asset, let videoComposition, hasLength, track.width > 20 else { return }
+        filmstripWidth = track.width
         let size = videoComposition.renderSize
         let aspect = size.height > 0 ? size.width / size.height : 16.0 / 9.0
         let h = track.height
@@ -136,6 +149,7 @@ final class TimelineView: NSView {
         NSColor.black.withAlphaComponent(0.35).setFill()
         trackPath.fill()
         guard hasLength else { return }
+        refreshIfWidthChanged()
 
         // Filmstrip, clipped to the rounded track.
         NSGraphicsContext.saveGraphicsState()
