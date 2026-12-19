@@ -17,6 +17,7 @@ Named after the flatbed editing tables film editors used to cut on by hand.
 - **⌘N** gives you an empty window to paste a compilation into.
 - **⌘S** saves straight back to the file, like a text editor. **⇧⌘S** (Save As) lets you choose a new name and format (MOV, MP4 or M4V).
 - **⌘Z** undoes anything. **⌘T** trims to the selection.
+- **⌘L** turns on loop playback: it repeats the yellow range, or the whole video if nothing is selected. You can drag the yellow edges while it loops.
 - **Space** plays and pauses. **← →** step a frame. **⇧← ⇧→** jump a second. **Esc** clears the selection.
 
 Clips with different sizes or orientations (say, an iPhone video pasted into a screen recording) are scaled to fit the first clip's frame.

@@ -87,7 +87,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     private weak var videoDocument: VideoDocument?
 
     /// The yellow range. I and O set its edges, Final Cut style.
-    private var selection: CMTimeRange? { didSet { timeline.selection = selection; updateStatus() } }
+    private var selection: CMTimeRange? {
+        didSet { timeline.selection = selection; applyLoop(); updateStatus() }
+    }
+
+    /// Loop playback (⌘L): repeats the yellow range, or the whole video if
+    /// nothing is selected.
+    private var looping = false { didSet { applyLoop(); updateStatus() } }
+    private var endObserver: NSObjectProtocol?
 
     init(document: VideoDocument) {
         let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 620),
@@ -188,6 +195,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         let item = AVPlayerItem(asset: built.composition)
         item.videoComposition = built.videoComposition
         player.replaceCurrentItem(with: item)
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+        ) { [weak self] _ in self?.reachedEnd() }
+        applyLoop()
 
         timeline.duration = total
         timeline.boundaries = Timeline.boundaries(segments)
@@ -215,6 +227,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             s += "     In \(Self.format(r.start))   Out \(Self.format(r.end))   (\(Self.format(r.duration)))"
         }
         if segments.count > 1 { s += "     \(segments.count) clips" }
+        if looping { s += selection == nil ? "     Looping all" : "     Looping selection" }
         status.stringValue = s
     }
 
@@ -350,9 +363,29 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         doc.apply(Timeline.extract(doc.segments, r), actionName: "Trim")
     }
 
+    @objc func toggleLoop(_ sender: Any?) {
+        looping.toggle()
+    }
+
+    /// Stops playback at the end of the range while looping; the end
+    /// notification then jumps back to the start.
+    private func applyLoop() {
+        player.currentItem?.forwardPlaybackEndTime = (looping ? selection?.end : nil) ?? .invalid
+    }
+
+    private func reachedEnd() {
+        guard looping else { return }
+        seek(selection?.start ?? .zero)
+        player.play()
+    }
+
     @objc func togglePlay(_ sender: Any?) {
         if player.rate == 0 {
-            if now >= total { seek(.zero) }
+            if looping, let r = selection, !(now >= r.start && now < r.end) {
+                seek(r.start)
+            } else if now >= total {
+                seek(.zero)
+            }
             player.play()
         } else {
             player.pause()
@@ -368,6 +401,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             return Clipboard.hasContent
         case Selector(("selectAll:")), #selector(markIn(_:)), #selector(markOut(_:)),
              #selector(togglePlay(_:)):
+            return !segments.isEmpty
+        case #selector(toggleLoop(_:)):
+            item.state = looping ? .on : .off
             return !segments.isEmpty
         case #selector(clearSelection(_:)):
             return selection != nil
@@ -387,5 +423,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         if let o = timeObserver { player.removeTimeObserver(o) }
         timeObserver = nil
         player.replaceCurrentItem(with: nil)
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
     }
 }

@@ -59,6 +59,7 @@ enum MainMenu {
         ])
         _ = submenu("View", [
             item("Play / Pause  (Space)", "togglePlay:"),
+            item("Loop Playback", "toggleLoop:", "l"),
             item("Enter Full Screen", "toggleFullScreen:", "f", [.command, .control]),
         ])
         let windowMenu = submenu("Window", [
