@@ -1,15 +1,22 @@
 // Draws the timeline strip for a real video into timeline.png, off screen,
 // so CI can check the filmstrip and yellow range actually render.
-// Usage: render-timeline <video> <out.png>
+// Usage: render-timeline <video> <out.png> [portrait-video]
 import AppKit
 import AVFoundation
 
 _ = NSApplication.shared
 let args = CommandLine.arguments
-guard args.count == 3, let seg = Loader.wholeFile(URL(fileURLWithPath: args[1])) else {
+guard args.count >= 3, let seg = Loader.wholeFile(URL(fileURLWithPath: args[1])) else {
     print("could not open video"); exit(1)
 }
-let segs = [seg, seg]   // two clips, to show the join line
+// Landscape clip, then a portrait clip fitted (black bars), then the same
+// portrait clip filled (cropped).
+var segs = [seg, seg]
+if args.count >= 4, let p = Loader.wholeFile(URL(fileURLWithPath: args[3])) {
+    var filled = p
+    filled.fill = true
+    segs = [seg, p, filled]
+}
 let built = Timeline.build(segs)
 
 // Start at zero size like a real window does, then get laid out.

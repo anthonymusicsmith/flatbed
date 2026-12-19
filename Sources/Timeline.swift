@@ -6,6 +6,9 @@ import AVFoundation
 struct Segment {
     let asset: AVAsset
     let range: CMTimeRange
+    /// Fill the frame (crop the edges) instead of fitting inside it with
+    /// black bars. Set per clip, so each clip can be cropped on its own.
+    var fill: Bool = false
     var duration: CMTime { range.duration }
 }
 
@@ -47,10 +50,12 @@ enum Timeline {
             } else {
                 let offset = t - cursor
                 left.append(Segment(asset: s.asset,
-                                    range: CMTimeRange(start: s.range.start, duration: offset)))
+                                    range: CMTimeRange(start: s.range.start, duration: offset),
+                                    fill: s.fill))
                 right.append(Segment(asset: s.asset,
                                      range: CMTimeRange(start: s.range.start + offset,
-                                                        duration: s.duration - offset)))
+                                                        duration: s.duration - offset),
+                                     fill: s.fill))
             }
             cursor = end
         }
@@ -72,12 +77,37 @@ enum Timeline {
 
     /// Drop empty pieces and glue back together neighbours that came from
     /// the same file and follow on from each other.
+    /// Index of the clip playing at time t (the last clip if t is at the end).
+    static func index(at t: CMTime, in segs: [Segment]) -> Int? {
+        guard !segs.isEmpty else { return nil }
+        var cursor = CMTime.zero
+        for (i, s) in segs.enumerated() {
+            cursor = cursor + s.duration
+            if t < cursor { return i }
+        }
+        return segs.count - 1
+    }
+
+    /// Indices of every clip that overlaps the range.
+    static func indices(overlapping r: CMTimeRange, in segs: [Segment]) -> [Int] {
+        var out: [Int] = []
+        var cursor = CMTime.zero
+        for (i, s) in segs.enumerated() {
+            let end = cursor + s.duration
+            if end > r.start && cursor < r.end { out.append(i) }
+            cursor = end
+        }
+        return out
+    }
+
     static func normalize(_ segs: [Segment]) -> [Segment] {
         var out: [Segment] = []
         for s in segs where s.duration > .zero {
-            if let last = out.last, last.asset === s.asset, last.range.end == s.range.start {
+            if let last = out.last, last.asset === s.asset, last.fill == s.fill,
+               last.range.end == s.range.start {
                 out[out.count - 1] = Segment(asset: s.asset,
-                                             range: CMTimeRange(start: last.range.start, end: s.range.end))
+                                             range: CMTimeRange(start: last.range.start, end: s.range.end),
+                                             fill: s.fill)
             } else {
                 out.append(s)
             }
@@ -129,7 +159,7 @@ enum Timeline {
                     let at = cursor + (usable.start - s.range.start)
                     if (try? track.insertTimeRange(usable, of: src, at: at)) != nil {
                         let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
-                        layer.setTransform(fitTransform(src, into: renderSize!), at: cursor)
+                        layer.setTransform(fitTransform(src, into: renderSize!, fill: s.fill), at: cursor)
                         instruction.layerInstructions = [layer]
                     }
                 }
@@ -165,10 +195,11 @@ enum Timeline {
         return CGSize(width: abs(r.width), height: abs(r.height))
     }
 
-    static func fitTransform(_ track: AVAssetTrack, into size: CGSize) -> CGAffineTransform {
+    static func fitTransform(_ track: AVAssetTrack, into size: CGSize, fill: Bool = false) -> CGAffineTransform {
         let r = CGRect(origin: .zero, size: track.naturalSize).applying(track.preferredTransform)
         guard r.width > 0, r.height > 0 else { return track.preferredTransform }
-        let scale = min(size.width / r.width, size.height / r.height)
+        let scale = fill ? max(size.width / r.width, size.height / r.height)
+                         : min(size.width / r.width, size.height / r.height)
         let dx = (size.width - r.width * scale) / 2
         let dy = (size.height - r.height * scale) / 2
         return track.preferredTransform

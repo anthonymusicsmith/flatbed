@@ -263,6 +263,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             case " ": togglePlay(nil)
             case "i": markIn(nil)
             case "o": markOut(nil)
+            case "f": toggleFill(nil)
             default: return false
             }
         }
@@ -363,6 +364,32 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         doc.apply(Timeline.extract(doc.segments, r), actionName: "Trim")
     }
 
+    /// F: flip the clip under the playhead (or every clip the yellow range
+    /// touches) between fitting inside the frame and filling it, cropping
+    /// the edges. No dialog; press again to undo the crop.
+    @objc func toggleFill(_ sender: Any?) {
+        guard let doc = videoDocument, !doc.segments.isEmpty else { return }
+        var segs = doc.segments
+        let targets: [Int]
+        if let r = selection {
+            targets = Timeline.indices(overlapping: r, in: segs)
+        } else if let i = Timeline.index(at: now, in: segs) {
+            targets = [i]
+        } else {
+            targets = []
+        }
+        guard !targets.isEmpty else { NSSound.beep(); return }
+        let fill = !targets.allSatisfy { segs[$0].fill }
+        for i in targets { segs[i].fill = fill }
+        pendingSeek = now
+        doc.apply(segs, actionName: fill ? "Fill Frame" : "Fit Frame")
+    }
+
+    private var clipUnderPlayheadFills: Bool {
+        guard let i = Timeline.index(at: now, in: segments) else { return false }
+        return segments[i].fill
+    }
+
     @objc func toggleLoop(_ sender: Any?) {
         looping.toggle()
     }
@@ -401,6 +428,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             return Clipboard.hasContent
         case Selector(("selectAll:")), #selector(markIn(_:)), #selector(markOut(_:)),
              #selector(togglePlay(_:)):
+            return !segments.isEmpty
+        case #selector(toggleFill(_:)):
+            item.state = clipUnderPlayheadFills ? .on : .off
             return !segments.isEmpty
         case #selector(toggleLoop(_:)):
             item.state = looping ? .on : .off

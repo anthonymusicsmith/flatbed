@@ -57,6 +57,9 @@ enum MainMenu {
             item("Clear Selection  (Esc)", "clearSelection:"),
             item("Trim to Selection", "trimToSelection:", "t"),
         ])
+        _ = submenu("Clip", [
+            item("Fill Frame  (F)", "toggleFill:"),
+        ])
         _ = submenu("View", [
             item("Play / Pause  (Space)", "togglePlay:"),
             item("Loop Playback", "toggleLoop:", "l"),
