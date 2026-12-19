@@ -9,7 +9,7 @@ rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 for arch in arm64 x86_64; do
-  echo "Compiling for $arch…"
+  echo "Compiling for ${arch}..."
   xcrun -sdk macosx swiftc -O -module-name Flatbed \
     -target "$arch-apple-macos12.0" \
     Sources/*.swift -o "build/Flatbed-$arch"
