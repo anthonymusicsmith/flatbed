@@ -20,6 +20,20 @@ jobs:
           cp -R build/Flatbed.app build/dmg/
           ln -s /Applications build/dmg/Applications
           hdiutil create -volname Flatbed -srcfolder build/dmg -ov -format UDZO build/Flatbed.dmg
+      - name: Save builds to the downloads branch
+        if: github.ref == 'refs/heads/main'
+        run: |
+          (cd build && ditto -c -k --keepParent Flatbed.app Flatbed-app.zip)
+          mkdir /tmp/dl && cp build/Flatbed.dmg build/Flatbed-app.zip /tmp/dl/
+          git config user.name "Flatbed CI"
+          git config user.email "ci@users.noreply.github.com"
+          git checkout --orphan downloads
+          git rm -rfq .
+          cp /tmp/dl/* .
+          git add Flatbed.dmg Flatbed-app.zip
+          git commit -qm "Build of $GITHUB_SHA"
+          git push -f origin downloads
+          git checkout -q "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
           name: Flatbed-dmg
