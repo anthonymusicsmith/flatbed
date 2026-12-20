@@ -218,6 +218,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         status.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byTruncatingTail
+        status.addGestureRecognizer(NSClickGestureRecognizer(target: self,
+                                                             action: #selector(setExactTimes(_:))))
 
         progress.style = .bar
         progress.isIndeterminate = false
@@ -436,7 +438,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     }
 
     private func reload(keepTime: CMTime) {
-        let built = Timeline.build(segments)
+        let built = Timeline.build(segments, music: videoDocument?.music ?? [])
         currentBuild = built
         let item = AVPlayerItem(asset: built.composition)
         item.videoComposition = built.videoComposition
@@ -451,6 +453,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         timeline.duration = total
         timeline.boundaries = Timeline.boundaries(segments)
         timeline.markers = (videoDocument?.markers ?? []).filter { $0 <= total }
+        timeline.musicRanges = (videoDocument?.music ?? []).compactMap { m in
+            let length = min(m.duration, total - m.at)
+            return length > .zero ? CMTimeRange(start: m.at, duration: length) : nil
+        }
         updateMarkerSidebar()
         timeline.setVideo(built.composition, videoComposition: built.videoComposition)
         if let s = selection, s.end > total { setSelection(nil) }
@@ -573,9 +579,23 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         insert(segs, name: "Insert")
     }
 
-    private func insert(_ clip: [Segment], name: String) {
+    private func insert(_ incoming: [Segment], name: String) {
         guard let doc = videoDocument else { return }
         let at = now
+        // Sound-only files (music, voiceover) go under the video at the
+        // playhead instead of being inserted as black clips.
+        let audioOnly = incoming.filter { $0.asset.tracks(withMediaType: .video).isEmpty }
+        let clip = incoming.filter { !$0.asset.tracks(withMediaType: .video).isEmpty }
+        if !audioOnly.isEmpty {
+            guard !doc.segments.isEmpty else {
+                flash("Add a video first, then drop music onto it")
+                return
+            }
+            let added = audioOnly.map { MusicClip(asset: $0.asset, at: min(at, total)) }
+            doc.setMusic(doc.music + added, actionName: audioOnly.count == 1 ? "Add Music" : "Add Audio")
+            flash("Added sound at \(Self.format(at))")
+        }
+        guard !clip.isEmpty else { return }
         setSelection(nil)
         let segs = Timeline.insert(clip, into: doc.segments, at: at)
         let d = Timeline.duration(clip)
@@ -634,6 +654,127 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     /// F: flip the clip under the playhead (or every clip the yellow range
     /// touches) between fitting inside the frame and filling it, cropping
     /// the edges. No dialog; press again to undo the crop.
+    // MARK: - Sound
+
+    /// Switches the sound off (or back on) for the clip under the playhead,
+    /// or every clip the yellow range touches.
+    @objc func toggleClipSound(_ sender: Any?) {
+        guard let doc = videoDocument, !doc.segments.isEmpty else { return }
+        var segs = doc.segments
+        let targets = selection.map { Timeline.indices(overlapping: $0, in: segs) }
+            ?? Timeline.index(at: now, in: segs).map { [$0] } ?? []
+        guard !targets.isEmpty else { NSSound.beep(); return }
+        let mute = !targets.allSatisfy { segs[$0].muted }
+        for i in targets { segs[i].muted = mute }
+        pendingSeek = now
+        doc.apply(segs, actionName: mute ? "Remove Clip Sound" : "Restore Clip Sound")
+        flash(mute ? "Clip sound off" : "Clip sound on")
+    }
+
+    @objc func removeMusic(_ sender: Any?) {
+        guard let doc = videoDocument, !doc.music.isEmpty else { return }
+        pendingSeek = now
+        doc.setMusic([], actionName: "Remove Music")
+    }
+
+    private var clipUnderPlayheadMuted: Bool {
+        guard let i = Timeline.index(at: now, in: segments) else { return false }
+        return segments[i].muted
+    }
+
+    // MARK: - Exporting copies (no dialogs)
+
+    private var exporting: AVAssetExportSession?
+
+    /// A file next to the video (or on the Desktop for a new window) that
+    /// doesn't overwrite anything.
+    private func siblingURL(suffix: String, ext: String) -> URL {
+        let fm = FileManager.default
+        let folder = videoDocument?.fileURL?.deletingLastPathComponent()
+            ?? fm.urls(for: .desktopDirectory, in: .userDomainMask)[0]
+        let base = videoDocument?.fileURL?.deletingPathExtension().lastPathComponent ?? "Flatbed"
+        var url = folder.appendingPathComponent("\(base) \(suffix).\(ext)")
+        var n = 2
+        while fm.fileExists(atPath: url.path) {
+            url = folder.appendingPathComponent("\(base) \(suffix) \(n).\(ext)")
+            n += 1
+        }
+        return url
+    }
+
+    /// Saves a smaller 720p MP4 copy, good for email or the web.
+    @objc func saveSmallerCopy(_ sender: Any?) {
+        exportCopy(preset: AVAssetExportPreset1280x720, fileType: .mp4,
+                   url: siblingURL(suffix: "small", ext: "mp4"), audioOnly: false)
+    }
+
+    /// Saves just the soundtrack as an M4A.
+    @objc func saveAudioOnly(_ sender: Any?) {
+        exportCopy(preset: AVAssetExportPresetAppleM4A, fileType: .m4a,
+                   url: siblingURL(suffix: "audio", ext: "m4a"), audioOnly: true)
+    }
+
+    private func exportCopy(preset: String, fileType: AVFileType, url: URL, audioOnly: Bool) {
+        guard exporting == nil, !segments.isEmpty else { NSSound.beep(); return }
+        let built = Timeline.build(segments, music: videoDocument?.music ?? [])
+        if audioOnly, built.composition.tracks(withMediaType: .audio).isEmpty {
+            flash("This video has no sound to save")
+            return
+        }
+        guard let session = AVAssetExportSession(asset: built.composition, presetName: preset) else {
+            flash("Couldn't prepare that copy")
+            return
+        }
+        session.outputURL = url
+        session.outputFileType = fileType
+        if !audioOnly { session.videoComposition = built.videoComposition }
+        exporting = session
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            self?.showSaveProgress(session.progress)
+        }
+        session.exportAsynchronously {
+            DispatchQueue.main.async { [weak self] in
+                timer.invalidate()
+                self?.exporting = nil
+                self?.showSaveProgress(nil)
+                if session.status == .completed {
+                    self?.flash("Saved \(url.lastPathComponent)")
+                } else {
+                    self?.flash("Couldn't save the copy: \(session.error?.localizedDescription ?? "unknown error")")
+                }
+            }
+        }
+    }
+
+    // MARK: - Typing exact times
+
+    private var timesPopover: NSPopover?
+
+    /// ⌥⌘I, or click the status bar: type exact In and Out times.
+    @objc func setExactTimes(_ sender: Any?) {
+        guard total > .zero else { return }
+        let start = selection?.start ?? now
+        let end = selection?.end ?? total
+        let vc = TimesViewController(inText: Self.format(start), outText: Self.format(end)) { [weak self] i, o in
+            self?.applyTimes(i, o)
+        }
+        let pop = NSPopover()
+        pop.behavior = .transient
+        pop.contentViewController = vc
+        vc.onClose = { [weak pop] in pop?.close() }
+        pop.show(relativeTo: status.bounds, of: status, preferredEdge: .maxY)
+        timesPopover = pop
+    }
+
+    private func applyTimes(_ i: CMTime, _ o: CMTime) {
+        let start = max(.zero, min(i, total))
+        let end = max(.zero, min(o, total))
+        guard end > start else { NSSound.beep(); return }
+        selection = CMTimeRange(start: start, end: end)
+        player.pause()
+        seek(start)
+    }
+
     @objc func toggleFill(_ sender: Any?) {
         guard let doc = videoDocument, !doc.segments.isEmpty else { return }
         var segs = doc.segments
@@ -844,6 +985,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         case Selector(("selectAll:")), #selector(markIn(_:)), #selector(markOut(_:)),
              #selector(togglePlay(_:)):
             return !segments.isEmpty
+        case #selector(toggleClipSound(_:)):
+            item.state = clipUnderPlayheadMuted ? .on : .off
+            return !segments.isEmpty
+        case #selector(removeMusic(_:)):
+            return !(videoDocument?.music.isEmpty ?? true)
+        case #selector(saveSmallerCopy(_:)), #selector(saveAudioOnly(_:)):
+            return !segments.isEmpty && exporting == nil
+        case #selector(setExactTimes(_:)):
+            return !segments.isEmpty
         case #selector(toggleFill(_:)):
             item.state = clipUnderPlayheadFills ? .on : .off
             return !segments.isEmpty
@@ -870,5 +1020,73 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         player.replaceCurrentItem(with: nil)
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
+    }
+}
+
+/// The little In / Out box. Accepts 1:23.4, 83.4 or 1:02:03.5. Return sets it.
+final class TimesViewController: NSViewController {
+    private let inField = NSTextField()
+    private let outField = NSTextField()
+    private let onSet: (CMTime, CMTime) -> Void
+    var onClose: (() -> Void)?
+
+    init(inText: String, outText: String, onSet: @escaping (CMTime, CMTime) -> Void) {
+        self.onSet = onSet
+        super.init(nibName: nil, bundle: nil)
+        inField.stringValue = inText
+        outField.stringValue = outText
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func loadView() {
+        for f in [inField, outField] {
+            f.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+            f.alignment = .right
+            f.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        }
+        let set = NSButton(title: "Set", target: self, action: #selector(apply))
+        set.keyEquivalent = "\r"
+        let grid = NSGridView(views: [
+            [NSTextField(labelWithString: "In"), inField],
+            [NSTextField(labelWithString: "Out"), outField],
+            [NSGridCell.emptyContentView, set],
+        ])
+        grid.rowSpacing = 8
+        grid.columnSpacing = 8
+        grid.cell(for: set)?.xPlacement = .trailing
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        let container = NSView()
+        container.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
+            grid.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
+            grid.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            grid.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+        ])
+        view = container
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        view.window?.makeFirstResponder(inField)
+    }
+
+    @objc private func apply() {
+        guard let i = Self.parse(inField.stringValue), let o = Self.parse(outField.stringValue) else {
+            NSSound.beep(); return
+        }
+        onSet(i, o)
+        onClose?()
+    }
+
+    static func parse(_ text: String) -> CMTime? {
+        let parts = text.trimmingCharacters(in: .whitespaces).split(separator: ":").map(String.init)
+        guard (1...3).contains(parts.count) else { return nil }
+        var seconds = 0.0
+        for p in parts {
+            guard let v = Double(p), v >= 0 else { return nil }
+            seconds = seconds * 60 + v
+        }
+        return CMTime(seconds: seconds, preferredTimescale: 600)
     }
 }

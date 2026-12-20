@@ -44,6 +44,8 @@ enum MainMenu {
             sep(),
             item("Extract to New Window", "extractToNewWindow:", "e"),
             item("Save Frame as PNG", "saveFrame:", "s", [.command, .option]),
+            item("Save Smaller Copy (720p MP4)", "saveSmallerCopy:"),
+            item("Save Audio Only (M4A)", "saveAudioOnly:"),
         ])
         _ = submenu("Edit", [
             item("Undo", "undo:", "z"),
@@ -59,6 +61,7 @@ enum MainMenu {
             item("Mark In  (I)", "markIn:"),
             item("Mark Out  (O)", "markOut:"),
             item("Clear Selection  (Esc)", "clearSelection:"),
+            item("Set In / Out Times…", "setExactTimes:", "i", [.command, .option]),
             item("Trim to Selection", "trimToSelection:", "t"),
             sep(),
             item("Add / Remove Marker  (M)", "toggleMarker:"),
@@ -67,6 +70,9 @@ enum MainMenu {
         ])
         _ = submenu("Clip", [
             item("Fill Frame  (F)", "toggleFill:"),
+            sep(),
+            item("Clip Sound Off", "toggleClipSound:"),
+            item("Remove Music", "removeMusic:"),
         ])
         _ = submenu("View", [
             item("Play / Pause  (Space)", "togglePlay:"),

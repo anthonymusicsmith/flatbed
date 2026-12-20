@@ -12,7 +12,17 @@ struct Segment {
     /// Which part of a filled clip stays in frame: -1…1 on each axis, 0 is
     /// centred. +x shows more of the left side, +y more of the top.
     var cropOffset: CGPoint = .zero
+    /// This clip's own sound is switched off.
+    var muted: Bool = false
     var duration: CMTime { range.duration }
+}
+
+/// A music or voiceover file laid under the video, starting at `at` on the
+/// timeline. It plays over whatever clips are there and stops at the end.
+struct MusicClip {
+    let asset: AVAsset
+    let at: CMTime
+    var duration: CMTime { asset.duration }
 }
 
 enum Loader {
@@ -57,11 +67,11 @@ enum Timeline {
                 let offset = t - cursor
                 left.append(Segment(asset: s.asset,
                                     range: CMTimeRange(start: s.range.start, duration: offset),
-                                    fill: s.fill, cropOffset: s.cropOffset))
+                                    fill: s.fill, cropOffset: s.cropOffset, muted: s.muted))
                 right.append(Segment(asset: s.asset,
                                      range: CMTimeRange(start: s.range.start + offset,
                                                         duration: s.duration - offset),
-                                     fill: s.fill, cropOffset: s.cropOffset))
+                                     fill: s.fill, cropOffset: s.cropOffset, muted: s.muted))
             }
             cursor = end
         }
@@ -110,11 +120,11 @@ enum Timeline {
         var out: [Segment] = []
         for s in segs where s.duration > .zero {
             if let last = out.last, last.asset === s.asset, last.fill == s.fill,
-               last.cropOffset == s.cropOffset,
+               last.cropOffset == s.cropOffset, last.muted == s.muted,
                last.range.end == s.range.start {
                 out[out.count - 1] = Segment(asset: s.asset,
                                              range: CMTimeRange(start: last.range.start, end: s.range.end),
-                                             fill: s.fill, cropOffset: s.cropOffset)
+                                             fill: s.fill, cropOffset: s.cropOffset, muted: s.muted)
             } else {
                 out.append(s)
             }
@@ -132,7 +142,7 @@ enum Timeline {
     /// Lays the segments end to end. Video alternates between two tracks so
     /// each clip keeps its own rotation and is scaled to fit the frame size
     /// of the first clip (handy when mixing iPhone and screen recordings).
-    static func build(_ segs: [Segment]) -> Built {
+    static func build(_ segs: [Segment], music: [MusicClip] = []) -> Built {
         let comp = AVMutableComposition()
         var videoTracks: [AVMutableCompositionTrack] = []
         let audioTrack = comp.addMutableTrack(withMediaType: .audio,
@@ -172,7 +182,7 @@ enum Timeline {
                 }
             }
 
-            if let audioTrack, let src = s.asset.tracks(withMediaType: .audio).first {
+            if let audioTrack, !s.muted, let src = s.asset.tracks(withMediaType: .audio).first {
                 let usable = s.range.intersection(src.timeRange)
                 if !usable.isEmpty {
                     let at = cursor + (usable.start - s.range.start)
@@ -185,6 +195,19 @@ enum Timeline {
         }
 
         if !hasAudio, let audioTrack { comp.removeTrack(audioTrack) }
+
+        // Music and voiceovers each get their own audio track, mixed in on
+        // top of the clips' sound and cut off where the video ends.
+        let total = cursor
+        for m in music where m.at < total {
+            guard let src = m.asset.tracks(withMediaType: .audio).first,
+                  let track = comp.addMutableTrack(withMediaType: .audio,
+                                                   preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
+            let length = min(src.timeRange.duration, total - m.at)
+            guard length > .zero else { comp.removeTrack(track); continue }
+            let range = CMTimeRange(start: src.timeRange.start, duration: length)
+            if (try? track.insertTimeRange(range, of: src, at: m.at)) == nil { comp.removeTrack(track) }
+        }
 
         var videoComposition: AVMutableVideoComposition?
         if let renderSize, !videoTracks.isEmpty {

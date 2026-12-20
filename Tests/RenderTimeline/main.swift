@@ -43,6 +43,7 @@ view.selection = CMTimeRange(start: CMTime(seconds: 4, preferredTimescale: 600),
                              end: CMTime(seconds: 16, preferredTimescale: 600))
 view.playhead = CMTime(seconds: 7, preferredTimescale: 600)
 view.markers = [2, 12, 25].map { CMTime(seconds: $0, preferredTimescale: 600) }
+view.musicRanges = [CMTimeRange(start: CMTime(seconds: 10, preferredTimescale: 600), duration: CMTime(seconds: 14, preferredTimescale: 600))]
 
 RunLoop.main.run(until: Date().addingTimeInterval(5))
 container.layoutSubtreeIfNeeded()

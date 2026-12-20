@@ -9,6 +9,7 @@ final class VideoDocument: NSDocument {
     private(set) var segments: [Segment] = []
     private var snapshotForSave: [Segment] = []
     private var markersForSave: [CMTime] = []
+    private var musicForSave: [MusicClip] = []
 
     var onChange: (() -> Void)?
     var onSaveProgress: ((Float?) -> Void)?
@@ -50,6 +51,19 @@ final class VideoDocument: NSDocument {
     // MARK: - Markers (numbered by position; not written into the video file)
 
     private(set) var markers: [CMTime] = []
+
+    /// Music / voiceover laid under the video. Baked into the file on save.
+    private(set) var music: [MusicClip] = []
+
+    func setMusic(_ new: [MusicClip], actionName: String) {
+        let old = music
+        undoManager?.registerUndo(withTarget: self) { doc in
+            doc.setMusic(old, actionName: actionName)
+        }
+        undoManager?.setActionName(actionName)
+        music = new
+        onChange?()
+    }
     var onMarkersChange: (() -> Void)?
 
     /// Changes only the markers, without reloading the video, so pressing M
@@ -74,6 +88,7 @@ final class VideoDocument: NSDocument {
                        completionHandler: @escaping (Error?) -> Void) {
         snapshotForSave = segments
         markersForSave = markers
+        musicForSave = music
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
             if error == nil, saveOperation != .saveToOperation {
                 DispatchQueue.main.async { self?.reloadAfterSave(url) }
@@ -92,7 +107,8 @@ final class VideoDocument: NSDocument {
         let markers = markersForSave
 
         // Only markers changed? Then don't re-encode, just store them.
-        if saveOperation == .saveOperation, segs.count == 1,
+        if saveOperation == .saveOperation, segs.count == 1, musicForSave.isEmpty,
+           !segs[0].muted,
            let source = segs[0].asset as? AVURLAsset,
            source.url.standardizedFileURL == url.standardizedFileURL,
            segs[0].range.start == .zero, segs[0].range.duration == source.duration {
@@ -100,7 +116,7 @@ final class VideoDocument: NSDocument {
             return
         }
 
-        let built = Timeline.build(segs)
+        let built = Timeline.build(segs, music: musicForSave)
         guard let session = AVAssetExportSession(asset: built.composition,
                                                  presetName: AVAssetExportPresetHighestQuality) else {
             throw Self.error("macOS couldn't set up the save for this video.")
@@ -143,6 +159,7 @@ final class VideoDocument: NSDocument {
     private func reloadAfterSave(_ url: URL) {
         guard let whole = Loader.wholeFile(url) else { return }
         segments = [whole]
+        music = []
         undoManager?.removeAllActions()
         onChange?()
     }

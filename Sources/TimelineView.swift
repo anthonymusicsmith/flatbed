@@ -10,6 +10,8 @@ import AVFoundation
 /// - Numbered blue markers (M). Dragging snaps to markers and clip joins.
 final class TimelineView: NSView {
     var markers: [CMTime] = [] { didSet { needsDisplay = true } }
+    /// Where music / voiceover plays, drawn as a green bar along the bottom.
+    var musicRanges: [CMTimeRange] = [] { didSet { needsDisplay = true } }
     var duration: CMTime = .zero { didSet { needsDisplay = true } }
     var boundaries: [CMTime] = [] { didSet { needsDisplay = true } }
     var playhead: CMTime = .zero { didSet { needsDisplay = true } }
@@ -229,6 +231,14 @@ final class TimelineView: NSView {
             for x in [x0 + 2.5, x1 - 3.5] {
                 NSRect(x: x, y: box.midY - 6, width: 1, height: 12).fill()
             }
+        }
+
+        // Music / voiceover.
+        for r in musicRanges {
+            let x0 = xPos(for: r.start), x1 = xPos(for: r.end)
+            let bar = NSRect(x: x0, y: track.maxY - 7, width: max(2, x1 - x0), height: 5)
+            NSColor.systemGreen.setFill()
+            NSBezierPath(roundedRect: bar, xRadius: 2, yRadius: 2).fill()
         }
 
         // Markers: a blue line with its number in a little tab.
