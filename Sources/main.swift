@@ -87,7 +87,6 @@ enum MainMenu {
             sep(),
             item("Extract to New Window", "extractToNewWindow:", "e"),
             item("Save Frame as PNG", "saveFrame:", "s", [.command, .option]),
-            item("Save Smaller Copy (720p MP4)", "saveSmallerCopy:"),
             item("Save Audio Only (M4A)", "saveAudioOnly:"),
             sep(),
             openWith(),

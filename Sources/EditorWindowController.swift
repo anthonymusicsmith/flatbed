@@ -732,12 +732,6 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         return url
     }
 
-    /// Saves a smaller 720p MP4 copy, good for email or the web.
-    @objc func saveSmallerCopy(_ sender: Any?) {
-        exportCopy(preset: AVAssetExportPreset1280x720, fileType: .mp4,
-                   url: siblingURL(suffix: "small", ext: "mp4"), audioOnly: false)
-    }
-
     /// Saves just the soundtrack as an M4A.
     // MARK: - Open With
 
@@ -1062,7 +1056,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             return !(videoDocument?.music.isEmpty ?? true)
         case #selector(openWithApp(_:)):
             return !segments.isEmpty
-        case #selector(saveSmallerCopy(_:)), #selector(saveAudioOnly(_:)):
+        case #selector(saveAudioOnly(_:)):
             return !segments.isEmpty && exporting == nil
         case #selector(setExactTimes(_:)):
             return !segments.isEmpty
