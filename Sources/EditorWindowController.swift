@@ -739,6 +739,40 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     }
 
     /// Saves just the soundtrack as an M4A.
+    // MARK: - Open With
+
+    private var openWithPending: URL?
+
+    /// File → Open With → an app: saves any changes first (asking where, for
+    /// a new window), then opens the file in that app.
+    @objc func openWithApp(_ sender: Any?) {
+        guard let app = (sender as? NSMenuItem)?.representedObject as? URL,
+              let doc = videoDocument, !doc.segments.isEmpty else { NSSound.beep(); return }
+        if let url = doc.fileURL, !doc.isDocumentEdited {
+            open(url, in: app)
+            return
+        }
+        openWithPending = app
+        doc.save(withDelegate: self, didSave: #selector(document(_:didSave:contextInfo:)), contextInfo: nil)
+    }
+
+    @objc private func document(_ doc: NSDocument, didSave: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        guard let app = openWithPending else { return }
+        openWithPending = nil
+        guard didSave, let url = doc.fileURL else { return }
+        open(url, in: app)
+    }
+
+    private func open(_ url: URL, in app: URL) {
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: config) { [weak self] _, error in
+            guard let error else { return }
+            DispatchQueue.main.async { self?.flash("Couldn't open it: \(error.localizedDescription)") }
+        }
+        flash("Opening in \(FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: ""))")
+    }
+
     @objc func saveAudioOnly(_ sender: Any?) {
         exportCopy(preset: AVAssetExportPresetAppleM4A, fileType: .m4a,
                    url: siblingURL(suffix: "audio", ext: "m4a"), audioOnly: true)
@@ -1026,6 +1060,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             return !segments.isEmpty
         case #selector(removeMusic(_:)):
             return !(videoDocument?.music.isEmpty ?? true)
+        case #selector(openWithApp(_:)):
+            return !segments.isEmpty
         case #selector(saveSmallerCopy(_:)), #selector(saveAudioOnly(_:)):
             return !segments.isEmpty && exporting == nil
         case #selector(setExactTimes(_:)):

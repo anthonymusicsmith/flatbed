@@ -1,7 +1,43 @@
 import AppKit
+import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+/// Fills File → Open With each time it opens, with every app that can open
+/// the current video (Permute, Compressor, QuickTime…), default app first.
+final class OpenWithMenu: NSObject, NSMenuDelegate {
+    static let shared = OpenWithMenu()
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let doc = NSDocumentController.shared.currentDocument
+        let apps: [URL]
+        if let url = doc?.fileURL {
+            apps = NSWorkspace.shared.urlsForApplications(toOpen: url)
+        } else {
+            apps = NSWorkspace.shared.urlsForApplications(toOpen: UTType.quickTimeMovie)
+        }
+        let mine = Bundle.main.bundleIdentifier
+        var seen = Set<String>()
+        for app in apps {
+            let id = Bundle(url: app)?.bundleIdentifier ?? app.path
+            guard id != mine, seen.insert(id).inserted else { continue }
+            let name = FileManager.default.displayName(atPath: app.path)
+                .replacingOccurrences(of: ".app", with: "")
+            let item = NSMenuItem(title: name, action: Selector(("openWithApp:")), keyEquivalent: "")
+            item.representedObject = app
+            let icon = NSWorkspace.shared.icon(forFile: app.path)
+            icon.size = NSSize(width: 16, height: 16)
+            item.image = icon
+            menu.addItem(item)
+        }
+        if menu.items.isEmpty {
+            let none = NSMenuItem(title: "No other apps can open this", action: nil, keyEquivalent: "")
+            menu.addItem(none)
+        }
+    }
 }
 
 enum MainMenu {
@@ -23,6 +59,13 @@ enum MainMenu {
             return i
         }
         let sep = { NSMenuItem.separator() }
+        func openWith() -> NSMenuItem {
+            let top = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: "Open With")
+            menu.delegate = OpenWithMenu.shared
+            top.submenu = menu
+            return top
+        }
 
         _ = submenu("Flatbed", [
             item("About Flatbed", "orderFrontStandardAboutPanel:"),
@@ -46,6 +89,8 @@ enum MainMenu {
             item("Save Frame as PNG", "saveFrame:", "s", [.command, .option]),
             item("Save Smaller Copy (720p MP4)", "saveSmallerCopy:"),
             item("Save Audio Only (M4A)", "saveAudioOnly:"),
+            sep(),
+            openWith(),
         ])
         _ = submenu("Edit", [
             item("Undo", "undo:", "z"),
