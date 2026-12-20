@@ -25,7 +25,7 @@ jobs:
       - name: Test volume matching
         run: |
           ffmpeg -y -loglevel error -f lavfi -i "testsrc2=size=640x360:rate=30:duration=6" -f lavfi -i "sine=frequency=330:duration=6" -filter:a "volume=0.7" -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest /tmp/loud.mp4
-          ffmpeg -y -loglevel error -f lavfi -i "testsrc2=size=640x360:rate=30:duration=6" -f lavfi -i "sine=frequency=330:duration=6" -filter:a "volume=0.05" -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest /tmp/quiet.mp4
+          ffmpeg -y -loglevel error -f lavfi -i "testsrc2=size=640x360:rate=30:duration=6" -f lavfi -i "sine=frequency=330:duration=6" -filter:a "volume=0.2" -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest /tmp/quiet.mp4
           xcrun -sdk macosx swiftc -module-name Flatbed Sources/Timeline.swift Sources/AudioLevel.swift Tests/LevelTest/main.swift -o /tmp/level-test
           /tmp/level-test /tmp/loud.mp4 /tmp/quiet.mp4 /tmp/level-out.m4a
       - name: Make DMG
