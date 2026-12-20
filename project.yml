@@ -11,6 +11,7 @@ targets:
     sources:
       - path: iOS/Sources
       - path: Sources/Timeline.swift
+      - path: Sources/AudioLevel.swift
     info:
       path: iOS/Info.plist
       properties:

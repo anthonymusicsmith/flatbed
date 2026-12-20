@@ -27,6 +27,7 @@ Named after the flatbed editing tables film editors used to cut on by hand.
 - **⌘↑ / ⌘↓** change volume, **⌥⌘↓** mutes.
 - **⌘E** opens the yellow range (or the whole video) in a **new window**, ready to save as its own file.
 - **⇧⌘C** copies the current frame as a picture; **⌥⌘S** saves it as a PNG next to the video, no dialog.
+- **Volumes match automatically.** Each clip is measured once and turned up or down to match the first clip, with a soft limiter so boosted clips don't distort. **Clip → Match Volume** switches it off for a clip that should keep its own level.
 - **Clip → Clip Sound Off** silences the clip under the playhead (or every clip in the yellow range). Do it again to bring the sound back.
 - **Drop a music or voiceover file** onto the window (or paste one copied in Finder) and it plays under the video from the playhead. It shows as a green bar on the strip, gets mixed in when you save, and **Clip → Remove Music** takes it off.
 - **File → Save Audio Only** saves the soundtrack as an M4A, and **File → Save Smaller Copy** saves a 720p MP4 for email or the web. Both land next to the video, no dialog.

@@ -195,6 +195,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             self?.updateStatus()
             self?.highlightCurrentMarker()
         }
+        loudnessObserver = NotificationCenter.default.addObserver(
+            forName: Loudness.updated, object: nil, queue: .main
+        ) { [weak self] _ in self?.refreshAudioMix() }
         reload(keepTime: .zero)
         window.center()
     }
@@ -442,7 +445,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         currentBuild = built
         let item = AVPlayerItem(asset: built.composition)
         item.videoComposition = built.videoComposition
+        item.audioMix = built.audioMix
         renderSize = built.videoComposition?.renderSize ?? .zero
+        for seg in segments where seg.autoLevel { Loudness.shared.measureIfNeeded(seg.asset) }
         player.replaceCurrentItem(with: item)
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(
@@ -685,6 +690,31 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     // MARK: - Exporting copies (no dialogs)
 
     private var exporting: AVAssetExportSession?
+    private var loudnessObserver: NSObjectProtocol?
+
+    /// A loudness measurement finished: update the volume matching without
+    /// interrupting playback.
+    private func refreshAudioMix() {
+        guard !segments.isEmpty, let item = player.currentItem else { return }
+        let built = Timeline.build(segments, music: videoDocument?.music ?? [])
+        currentBuild = built
+        item.audioMix = built.audioMix
+    }
+
+    /// Clip → Match Volume: on by default; switch it off for a clip that
+    /// should keep its own level.
+    @objc func toggleAutoLevel(_ sender: Any?) {
+        guard let doc = videoDocument, !doc.segments.isEmpty else { return }
+        var segs = doc.segments
+        let targets = selection.map { Timeline.indices(overlapping: $0, in: segs) }
+            ?? Timeline.index(at: now, in: segs).map { [$0] } ?? []
+        guard !targets.isEmpty else { NSSound.beep(); return }
+        let on = !targets.allSatisfy { segs[$0].autoLevel }
+        for i in targets { segs[i].autoLevel = on }
+        pendingSeek = now
+        doc.apply(segs, actionName: on ? "Match Volume" : "Keep Original Volume")
+        flash(on ? "Volume matched" : "Original volume")
+    }
 
     /// A file next to the video (or on the Desktop for a new window) that
     /// doesn't overwrite anything.
@@ -728,6 +758,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         session.outputURL = url
         session.outputFileType = fileType
         if !audioOnly { session.videoComposition = built.videoComposition }
+        session.audioMix = built.audioMix
         exporting = session
         let timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             self?.showSaveProgress(session.progress)
@@ -985,6 +1016,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         case Selector(("selectAll:")), #selector(markIn(_:)), #selector(markOut(_:)),
              #selector(togglePlay(_:)):
             return !segments.isEmpty
+        case #selector(toggleAutoLevel(_:)):
+            if let i = Timeline.index(at: now, in: segments) {
+                item.state = segments[i].autoLevel ? .on : .off
+            }
+            return !segments.isEmpty
         case #selector(toggleClipSound(_:)):
             item.state = clipUnderPlayheadMuted ? .on : .off
             return !segments.isEmpty
@@ -1020,6 +1056,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         player.replaceCurrentItem(with: nil)
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
+        if let loudnessObserver { NotificationCenter.default.removeObserver(loudnessObserver) }
+        loudnessObserver = nil
     }
 }
 

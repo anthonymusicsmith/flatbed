@@ -116,6 +116,7 @@ final class VideoDocument: NSDocument {
             return
         }
 
+        for seg in segs where seg.autoLevel { Loudness.shared.measureNow(seg.asset) }
         let built = Timeline.build(segs, music: musicForSave)
         guard let session = AVAssetExportSession(asset: built.composition,
                                                  presetName: AVAssetExportPresetHighestQuality) else {
@@ -134,6 +135,7 @@ final class VideoDocument: NSDocument {
         session.outputURL = tmp
         session.outputFileType = fileType
         session.videoComposition = built.videoComposition
+        session.audioMix = built.audioMix
 
         let done = DispatchSemaphore(value: 0)
         session.exportAsynchronously { done.signal() }

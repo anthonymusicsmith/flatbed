@@ -14,6 +14,8 @@ struct Segment {
     var cropOffset: CGPoint = .zero
     /// This clip's own sound is switched off.
     var muted: Bool = false
+    /// Turn this clip up or down to match the first clip's loudness.
+    var autoLevel: Bool = true
     var duration: CMTime { range.duration }
 }
 
@@ -67,11 +69,11 @@ enum Timeline {
                 let offset = t - cursor
                 left.append(Segment(asset: s.asset,
                                     range: CMTimeRange(start: s.range.start, duration: offset),
-                                    fill: s.fill, cropOffset: s.cropOffset, muted: s.muted))
+                                    fill: s.fill, cropOffset: s.cropOffset, muted: s.muted, autoLevel: s.autoLevel))
                 right.append(Segment(asset: s.asset,
                                      range: CMTimeRange(start: s.range.start + offset,
                                                         duration: s.duration - offset),
-                                     fill: s.fill, cropOffset: s.cropOffset, muted: s.muted))
+                                     fill: s.fill, cropOffset: s.cropOffset, muted: s.muted, autoLevel: s.autoLevel))
             }
             cursor = end
         }
@@ -121,10 +123,12 @@ enum Timeline {
         for s in segs where s.duration > .zero {
             if let last = out.last, last.asset === s.asset, last.fill == s.fill,
                last.cropOffset == s.cropOffset, last.muted == s.muted,
+               last.autoLevel == s.autoLevel,
                last.range.end == s.range.start {
                 out[out.count - 1] = Segment(asset: s.asset,
                                              range: CMTimeRange(start: last.range.start, end: s.range.end),
-                                             fill: s.fill, cropOffset: s.cropOffset, muted: s.muted)
+                                             fill: s.fill, cropOffset: s.cropOffset, muted: s.muted,
+                                             autoLevel: s.autoLevel)
             } else {
                 out.append(s)
             }
@@ -137,6 +141,8 @@ enum Timeline {
     struct Built {
         let composition: AVMutableComposition
         let videoComposition: AVMutableVideoComposition?
+        /// Volume matching for the clips' sound; nil when nothing needs changing.
+        var audioMix: AVMutableAudioMix? = nil
     }
 
     /// Lays the segments end to end. Video alternates between two tracks so
@@ -196,6 +202,31 @@ enum Timeline {
 
         if !hasAudio, let audioTrack { comp.removeTrack(audioTrack) }
 
+        // Match each clip's loudness to the first clip with sound.
+        var audioMix: AVMutableAudioMix?
+        if hasAudio, let audioTrack {
+            let reference = segs.first { !$0.muted && !$0.asset.tracks(withMediaType: .audio).isEmpty }
+                .flatMap { Loudness.shared.level(for: $0.asset) }
+            var entries: [(Double, Double, Float)] = []
+            var t = CMTime.zero
+            for s in segs {
+                var g: Float = 1
+                if s.autoLevel, !s.muted, let reference, let level = Loudness.shared.level(for: s.asset) {
+                    let db = max(-18, min(18, reference - level))
+                    g = powf(10, db / 20)
+                }
+                entries.append((t.seconds, (t + s.duration).seconds, g))
+                t = t + s.duration
+            }
+            if entries.contains(where: { abs($0.2 - 1) > 0.02 }), let tap = LevelTap.make(GainSchedule(entries)) {
+                let params = AVMutableAudioMixInputParameters(track: audioTrack)
+                params.audioTapProcessor = tap
+                let mix = AVMutableAudioMix()
+                mix.inputParameters = [params]
+                audioMix = mix
+            }
+        }
+
         // Music and voiceovers each get their own audio track, mixed in on
         // top of the clips' sound and cut off where the video ends.
         let total = cursor
@@ -217,7 +248,7 @@ enum Timeline {
             vc.instructions = instructions
             videoComposition = vc
         }
-        return Built(composition: comp, videoComposition: videoComposition)
+        return Built(composition: comp, videoComposition: videoComposition, audioMix: audioMix)
     }
 
     static func orientedSize(_ track: AVAssetTrack) -> CGSize {

@@ -19,7 +19,7 @@ jobs:
           brew install ffmpeg >/dev/null 2>&1 || true
           ffmpeg -y -loglevel error -f lavfi -i "testsrc2=size=1280x720:rate=30:duration=10" -f lavfi -i "sine=duration=10" -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest /tmp/test.mp4
           ffmpeg -y -loglevel error -f lavfi -i "testsrc2=size=720x1280:rate=30:duration=10" -c:v libx264 -pix_fmt yuv420p /tmp/portrait.mp4
-          xcrun -sdk macosx swiftc -module-name Flatbed Sources/Timeline.swift Sources/TimelineView.swift Tests/RenderTimeline/main.swift -o /tmp/render-timeline
+          xcrun -sdk macosx swiftc -module-name Flatbed Sources/Timeline.swift Sources/AudioLevel.swift Sources/TimelineView.swift Tests/RenderTimeline/main.swift -o /tmp/render-timeline
           /tmp/render-timeline /tmp/test.mp4 /tmp/timeline.png /tmp/portrait.mp4
           mkdir -p /tmp/shots && cp /tmp/timeline.png /tmp/shots/mac-timeline.png
       - name: Make DMG

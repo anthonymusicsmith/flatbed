@@ -71,6 +71,7 @@ enum MainMenu {
         _ = submenu("Clip", [
             item("Fill Frame  (F)", "toggleFill:"),
             sep(),
+            item("Match Volume", "toggleAutoLevel:"),
             item("Clip Sound Off", "toggleClipSound:"),
             item("Remove Music", "removeMusic:"),
         ])
