@@ -26,5 +26,18 @@ struct FlatbedApp: App {
         editor.seek(at(14)); editor.toggleMarker()
         editor.setRange(at(5), at(12))
         editor.seek(at(7))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            let item = editor.player.currentItem
+            let layer = PlayerLayerView.lastLayer
+            let report = [
+                "itemStatus=\(item?.status.rawValue ?? -1)",
+                "error=\(String(describing: item?.error))",
+                "presentationSize=\(item?.presentationSize ?? .zero)",
+                "layerReady=\(layer?.isReadyForDisplay ?? false)",
+                "layerBounds=\(layer?.bounds ?? .zero)",
+                "videoRect=\(layer?.videoRect ?? .zero)",
+            ].joined(separator: "\n")
+            try? report.write(to: docs.appendingPathComponent("demo-report.txt"), atomically: true, encoding: .utf8)
+        }
     }
 }

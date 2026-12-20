@@ -52,6 +52,7 @@ jobs:
           xcrun simctl launch "$UDID" org.flatbed.Flatbed -demo
           sleep 12
           xcrun simctl io "$UDID" screenshot iphone.png
+          echo "--- demo report ---"; cat "$DATA/Documents/demo-report.txt" || echo "no report"
       - name: Save screenshot to the screenshots branch
         if: github.ref == 'refs/heads/main'
         run: |

@@ -313,8 +313,12 @@ struct PlayerLayerView: UIViewRepresentable {
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     }
 
+    /// The most recent video layer, for the automated check in demo mode.
+    static weak var lastLayer: AVPlayerLayer?
+
     func makeUIView(context: Context) -> LayerView {
         let v = LayerView()
+        PlayerLayerView.lastLayer = v.playerLayer
         v.playerLayer.player = player
         v.playerLayer.videoGravity = .resizeAspect
         v.backgroundColor = .black
