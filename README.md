@@ -23,6 +23,10 @@ Named after the flatbed editing tables film editors used to cut on by hand.
 - **M** drops a numbered marker at the playhead (M on a marker removes it). Dragging the playhead or the yellow edges snaps to markers and clip joins. **↑ / ↓** jump to the previous / next marker or join.
 - As soon as there's a marker, a **marker list** slides in on the left. Click one to jump there; right-click to remove it. The current marker stays highlighted as you play.
 - Markers are **saved with the file** (as a hidden attribute, so the video itself isn't touched). If only markers changed, ⌘S saves instantly with no re-encode.
+- **J / K / L** shuttle like Final Cut: L plays forward (press again for 2×, 4×, 8×), J plays backwards the same way, K stops.
+- **⌘↑ / ⌘↓** change volume, **⌥⌘↓** mutes.
+- **⌘E** opens the yellow range (or the whole video) in a **new window**, ready to save as its own file.
+- **⇧⌘C** copies the current frame as a picture; **⌥⌘S** saves it as a PNG next to the video, no dialog.
 - **Space** plays and pauses. **← →** step a frame. **⇧← ⇧→** jump a second. **Esc** clears the selection.
 
 Clips with different sizes or orientations (say, an iPhone video pasted into a screen recording) are scaled to fit the first clip's frame.

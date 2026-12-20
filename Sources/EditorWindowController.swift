@@ -142,6 +142,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     private let playerView = AVPlayerView(frame: .zero)
     private let cropOverlay = CropDragView(frame: .zero)
     private var renderSize: CGSize = .zero
+    private var currentBuild: Timeline.Built?
+    private var flashMessage: String?
+    private var flashTimer: Timer?
     private var cropDrag: (index: Int, start: CGPoint, segs: [Segment], latest: CGPoint)?
     private let timeline = TimelineView(frame: .zero)
     private let status = NSTextField(labelWithString: "")
@@ -434,6 +437,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     private func reload(keepTime: CMTime) {
         let built = Timeline.build(segments)
+        currentBuild = built
         let item = AVPlayerItem(asset: built.composition)
         item.videoComposition = built.videoComposition
         renderSize = built.videoComposition?.renderSize ?? .zero
@@ -473,6 +477,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         }
         if segments.count > 1 { s += "     \(segments.count) clips" }
         if looping { s += selection == nil ? "     Looping all" : "     Looping selection" }
+        let rate = player.rate
+        if rate != 0 && rate != 1 {
+            s += rate < 0 ? "     ◀◀ \(Int(-rate))×" : "     ▶▶ \(Int(rate))×"
+        }
+        if player.isMuted { s += "     Muted" }
+        if let flashMessage { s += "     \(flashMessage)" }
         status.stringValue = s
     }
 
@@ -512,6 +522,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             case "o": markOut(nil)
             case "f": toggleFill(nil)
             case "m": toggleMarker(nil)
+            case "j": shuttle(forward: false)
+            case "k": player.pause(); updateStatus()
+            case "l": shuttle(forward: true)
             default: return false
             }
         }
@@ -691,6 +704,118 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         player.play()
     }
 
+    // MARK: - J / K / L shuttle
+
+    /// L plays forward; pressing it again goes 2×, 4×, 8×. J does the same
+    /// in reverse. K (or Space) stops.
+    private func shuttle(forward: Bool) {
+        let r = player.rate
+        var next: Float
+        if forward {
+            next = r > 0 ? min(r * 2, 8) : 1
+            if r <= 0, now >= total { seek(.zero) }
+        } else {
+            guard player.currentItem?.canPlayReverse == true else {
+                step(back: true, big: true)
+                return
+            }
+            next = r < 0 ? max(r * 2, -8) : -1
+        }
+        player.rate = next
+        updateStatus()
+    }
+
+    // MARK: - Volume
+
+    @objc func toggleMute(_ sender: Any?) {
+        player.isMuted.toggle()
+        flash(player.isMuted ? "Sound off" : "Sound on")
+    }
+
+    @objc func volumeUp(_ sender: Any?) { changeVolume(by: 0.1) }
+    @objc func volumeDown(_ sender: Any?) { changeVolume(by: -0.1) }
+
+    private func changeVolume(by delta: Float) {
+        player.isMuted = false
+        player.volume = max(0, min(1, player.volume + delta))
+        flash("Volume \(Int((player.volume * 100).rounded()))%")
+    }
+
+    /// A short message in the status bar that clears itself.
+    private func flash(_ message: String) {
+        flashMessage = message
+        updateStatus()
+        flashTimer?.invalidate()
+        flashTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
+            self?.flashMessage = nil
+            self?.updateStatus()
+        }
+    }
+
+    // MARK: - Extract and frames
+
+    /// ⌘E: the yellow range (or the whole thing) opens in its own new
+    /// window, ready to save as a separate file.
+    @objc func extractToNewWindow(_ sender: Any?) {
+        guard !segments.isEmpty else { NSSound.beep(); return }
+        let r = selection ?? CMTimeRange(start: .zero, duration: total)
+        let clip = Timeline.extract(segments, r)
+        let markers = (videoDocument?.markers ?? [])
+            .filter { $0 >= r.start && $0 <= r.end }.map { $0 - r.start }
+        do {
+            let doc = try NSDocumentController.shared.openUntitledDocumentAndDisplay(true)
+            guard let video = doc as? VideoDocument else { return }
+            video.apply(clip, markers: markers, actionName: "Extract")
+        } catch {
+            _ = presentError(error)
+        }
+    }
+
+    private func grabFrame() -> CGImage? {
+        guard let built = currentBuild else { return nil }
+        let gen = AVAssetImageGenerator(asset: built.composition)
+        gen.videoComposition = built.videoComposition
+        gen.appliesPreferredTrackTransform = true
+        gen.requestedTimeToleranceBefore = .zero
+        gen.requestedTimeToleranceAfter = .zero
+        return try? gen.copyCGImage(at: now, actualTime: nil)
+    }
+
+    /// ⇧⌘C: copies the frame under the playhead as a picture.
+    @objc func copyFrame(_ sender: Any?) {
+        guard let image = grabFrame() else { NSSound.beep(); return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.writeObjects([NSImage(cgImage: image, size: .zero)])
+        flash("Frame copied")
+    }
+
+    /// ⌥⌘S: saves the frame under the playhead as a PNG next to the video
+    /// (or on the Desktop for a new window). No dialog.
+    @objc func saveFrame(_ sender: Any?) {
+        guard let image = grabFrame(),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            NSSound.beep(); return
+        }
+        let fm = FileManager.default
+        let folder = videoDocument?.fileURL?.deletingLastPathComponent()
+            ?? fm.urls(for: .desktopDirectory, in: .userDomainMask)[0]
+        let base = videoDocument?.fileURL?.deletingPathExtension().lastPathComponent ?? "Flatbed"
+        let stamp = Self.format(now).replacingOccurrences(of: ":", with: "m") + "s"
+        var url = folder.appendingPathComponent("\(base) frame \(stamp).png")
+        var n = 2
+        while fm.fileExists(atPath: url.path) {
+            url = folder.appendingPathComponent("\(base) frame \(stamp) \(n).png")
+            n += 1
+        }
+        do {
+            try png.write(to: url)
+            flash("Saved \(url.lastPathComponent)")
+        } catch {
+            _ = presentError(error)
+        }
+    }
+
     @objc func togglePlay(_ sender: Any?) {
         if player.rate == 0 {
             if looping, let r = selection, !(now >= r.start && now < r.end) {
@@ -706,6 +831,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(toggleMute(_:)):
+            item.state = player.isMuted ? .on : .off
+            return true
+        case #selector(extractToNewWindow(_:)), #selector(copyFrame(_:)), #selector(saveFrame(_:)):
+            return !segments.isEmpty
         case Selector(("copy:")), Selector(("cut:")),
              #selector(deleteSelection(_:)), #selector(trimToSelection(_:)):
             return selection != nil

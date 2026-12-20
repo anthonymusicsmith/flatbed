@@ -16,9 +16,9 @@ enum MainMenu {
             main.addItem(top)
             return menu
         }
-        func item(_ title: String, _ action: String, _ key: String = "",
+        func item(_ title: String, _ action: String?, _ key: String = "",
                   _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
-            let i = NSMenuItem(title: title, action: Selector((action)), keyEquivalent: key)
+            let i = NSMenuItem(title: title, action: action.map { Selector(($0)) }, keyEquivalent: key)
             i.keyEquivalentModifierMask = mods
             return i
         }
@@ -41,6 +41,9 @@ enum MainMenu {
             item("Save", "saveDocument:", "s"),
             item("Save As…", "saveDocumentAs:", "s", [.command, .shift]),
             item("Revert to Saved", "revertDocumentToSaved:"),
+            sep(),
+            item("Extract to New Window", "extractToNewWindow:", "e"),
+            item("Save Frame as PNG", "saveFrame:", "s", [.command, .option]),
         ])
         _ = submenu("Edit", [
             item("Undo", "undo:", "z"),
@@ -49,6 +52,7 @@ enum MainMenu {
             item("Cut", "cut:", "x"),
             item("Copy", "copy:", "c"),
             item("Paste", "paste:", "v"),
+            item("Copy Frame", "copyFrame:", "c", [.command, .shift]),
             item("Delete  (⌫)", "deleteSelection:"),
             item("Select All", "selectAll:", "a"),
             sep(),
@@ -67,6 +71,14 @@ enum MainMenu {
         _ = submenu("View", [
             item("Play / Pause  (Space)", "togglePlay:"),
             item("Loop Playback", "toggleLoop:", "l"),
+            item("Reverse / Faster  (J)", nil),
+            item("Stop  (K)", nil),
+            item("Forward / Faster  (L)", nil),
+            sep(),
+            item("Volume Up", "volumeUp:", "\u{F700}"),
+            item("Volume Down", "volumeDown:", "\u{F701}"),
+            item("Mute", "toggleMute:", "\u{F701}", [.command, .option]),
+            sep(),
             item("Enter Full Screen", "toggleFullScreen:", "f", [.command, .control]),
         ])
         let windowMenu = submenu("Window", [
