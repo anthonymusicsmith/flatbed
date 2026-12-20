@@ -45,8 +45,12 @@ jobs:
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" build/ios/Debug-iphonesimulator/Flatbed.app
-          xcrun simctl launch "$UDID" org.flatbed.Flatbed
-          sleep 8
+          brew install ffmpeg >/dev/null 2>&1 || true
+          ffmpeg -y -loglevel error -f lavfi -i "testsrc2=size=1280x720:rate=30:duration=10" -f lavfi -i "sine=duration=10" -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest /tmp/demo.mp4
+          DATA=$(xcrun simctl get_app_container "$UDID" org.flatbed.Flatbed data)
+          mkdir -p "$DATA/Documents" && cp /tmp/demo.mp4 "$DATA/Documents/demo.mp4"
+          xcrun simctl launch "$UDID" org.flatbed.Flatbed -demo
+          sleep 12
           xcrun simctl io "$UDID" screenshot iphone.png
       - name: Save screenshot to the screenshots branch
         if: github.ref == 'refs/heads/main'

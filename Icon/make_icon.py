@@ -92,3 +92,28 @@ icon.save(here / "AppIcon.png")
 icon.save(root / "Resources" / "AppIcon.icns",
           sizes=[(16, 16), (32, 32), (64, 64), (128, 128), (256, 256), (512, 512), (1024, 1024)])
 print("wrote", here / "AppIcon.png", "and Resources/AppIcon.icns")
+
+# iPhone/iPad: a full-bleed square (iOS rounds the corners itself).
+square = Image.new("RGBA", (S, S))
+sd = ImageDraw.Draw(square)
+for y in range(S):
+    t = y / S
+    sd.line([(0, y), (S, y)], fill=tuple(int(top[i] * (1 - t) + bottom[i] * t) for i in range(3)) + (255,))
+inner = icon.crop((100, 100, 924, 924)).resize((S, S), Image.LANCZOS)
+square.alpha_composite(inner)
+ios_dir = root / "iOS" / "Assets.xcassets" / "AppIcon.appiconset"
+ios_dir.mkdir(parents=True, exist_ok=True)
+square.convert("RGB").save(ios_dir / "icon-1024.png")
+(ios_dir / "Contents.json").write_text("""{
+  "images" : [
+    { "filename" : "icon-1024.png", "idiom" : "universal", "platform" : "ios", "size" : "1024x1024" }
+  ],
+  "info" : { "author" : "xcode", "version" : 1 }
+}
+""")
+(root / "iOS" / "Assets.xcassets" / "Contents.json").write_text("""{
+  "info" : { "author" : "xcode", "version" : 1 }
+}
+""")
+print("wrote iOS app icon")
+

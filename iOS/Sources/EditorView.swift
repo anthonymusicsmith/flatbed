@@ -1,4 +1,4 @@
-import AVKit
+import AVFoundation
 import CoreTransferable
 import PhotosUI
 import SwiftUI
@@ -24,14 +24,15 @@ struct PickedMovie: Transferable {
 struct EditorView: View {
     @EnvironmentObject var editor: Editor
     @State private var picks: [PhotosPickerItem] = []
+    @State private var importingMusic = false
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 10) {
-                preview
+                PreviewArea()
                 timeRow
                 TimelineStrip()
-                    .frame(height: 52)
+                    .frame(height: 64)
                 editBar
                 trayRow
             }
@@ -66,6 +67,9 @@ struct EditorView: View {
                 }
             }
             .onChange(of: picks) { newPicks in importPicks(newPicks) }
+            .fileImporter(isPresented: $importingMusic, allowedContentTypes: [.audio]) { result in
+                importMusic(result)
+            }
             .alert(editor.alert ?? "", isPresented: Binding(
                 get: { editor.alert != nil },
                 set: { if !$0 { editor.alert = nil } }
@@ -77,30 +81,8 @@ struct EditorView: View {
 
     // MARK: - Pieces
 
-    private var preview: some View {
-        ZStack {
-            Color.black
-            if editor.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "film")
-                        .font(.system(size: 40))
-                    Text("Tap + to add videos from Photos")
-                        .font(.headline)
-                }
-                .foregroundColor(.white.opacity(0.7))
-            } else {
-                VideoPlayer(player: editor.player)
-            }
-            if editor.isImporting {
-                ProgressView().tint(.white).scaleEffect(1.4)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-    }
-
     private var timeRow: some View {
-        HStack {
+        HStack(spacing: 10) {
             Button { editor.togglePlay() } label: {
                 Image(systemName: editor.isPlaying ? "pause.fill" : "play.fill")
                     .font(.title3)
@@ -109,24 +91,81 @@ struct EditorView: View {
             .disabled(editor.isEmpty)
             Text("\(Editor.format(editor.playhead)) / \(Editor.format(editor.total))")
                 .font(.system(.footnote, design: .monospaced))
-            Spacer()
+            Spacer(minLength: 4)
             if let r = editor.selection {
-                Text("Selected \(Editor.format(r.duration))")
+                Text(Editor.format(r.duration))
                     .font(.system(.footnote, design: .monospaced))
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(.yellow)
             }
+            if !editor.markers.isEmpty {
+                Menu {
+                    ForEach(Array(editor.markers.enumerated()), id: \.offset) { i, m in
+                        Button("\(i + 1)    \(Editor.format(m))") { editor.jump(toMarker: i) }
+                    }
+                } label: {
+                    Label("\(editor.markers.count)", systemImage: "bookmark.fill")
+                        .font(.footnote)
+                }
+            }
+            Button { editor.looping.toggle() } label: {
+                Image(systemName: "repeat")
+                    .foregroundColor(editor.looping ? .yellow : .accentColor)
+            }
+            .disabled(editor.isEmpty)
         }
     }
 
     private var editBar: some View {
         let hasSelection = editor.selection != nil
-        return HStack(spacing: 4) {
+        let clip = editor.clipUnderPlayhead
+        return HStack(spacing: 2) {
             ToolButton(title: "In", icon: "arrow.right.to.line", enabled: !editor.isEmpty) { editor.markIn() }
             ToolButton(title: "Out", icon: "arrow.left.to.line", enabled: !editor.isEmpty) { editor.markOut() }
             ToolButton(title: "Cut", icon: "scissors", enabled: hasSelection) { editor.cut() }
             ToolButton(title: "Copy", icon: "doc.on.doc", enabled: hasSelection) { editor.copy() }
             ToolButton(title: "Delete", icon: "trash", enabled: hasSelection) { editor.delete() }
-            ToolButton(title: "Trim", icon: "crop", enabled: hasSelection) { editor.trim() }
+            ToolButton(title: "Marker", icon: "bookmark", enabled: !editor.isEmpty) { editor.toggleMarker() }
+            Menu {
+                Section {
+                    Button { editor.trim() } label: { Label("Trim to Selection", systemImage: "crop") }
+                        .disabled(!hasSelection)
+                    Button { editor.clearSelection() } label: { Label("Clear Selection", systemImage: "xmark") }
+                        .disabled(!hasSelection)
+                }
+                Section("Clip") {
+                    Button { editor.toggleFill() } label: {
+                        Label(clip?.fill == false ? "Fill Frame" : "Fit with Black Bars",
+                              systemImage: clip?.fill == false ? "arrow.up.left.and.arrow.down.right"
+                                                                 : "arrow.down.right.and.arrow.up.left")
+                    }
+                    Button { editor.toggleClipSound() } label: {
+                        Label(clip?.muted == true ? "Clip Sound On" : "Clip Sound Off",
+                              systemImage: clip?.muted == true ? "speaker.wave.2" : "speaker.slash")
+                    }
+                    Button { editor.toggleAutoLevel() } label: {
+                        Label(clip?.autoLevel == false ? "Match Volume" : "Keep Original Volume",
+                              systemImage: "slider.horizontal.3")
+                    }
+                }
+                Section("Music") {
+                    Button { importingMusic = true } label: { Label("Add Music from Files…", systemImage: "music.note") }
+                    Button(role: .destructive) { editor.removeMusic() } label: {
+                        Label("Remove Music", systemImage: "music.note.list")
+                    }
+                    .disabled(editor.music.isEmpty)
+                }
+                Section("Frame") {
+                    Button { editor.saveFrameToPhotos() } label: { Label("Save Frame to Photos", systemImage: "photo") }
+                    Button { editor.copyFrame() } label: { Label("Copy Frame", systemImage: "doc.on.clipboard") }
+                }
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "ellipsis.circle").font(.system(size: 18))
+                    Text("More").font(.caption2)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .disabled(editor.isEmpty)
         }
     }
 
@@ -181,7 +220,113 @@ struct EditorView: View {
             }
         }
     }
+
+    /// Files-app picks are only readable briefly, so copy them in first.
+    private func importMusic(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let dest = FileManager.default.temporaryDirectory
+            .appendingPathComponent("music-\(UUID().uuidString).\(url.pathExtension.isEmpty ? "m4a" : url.pathExtension)")
+        do {
+            try FileManager.default.copyItem(at: url, to: dest)
+            editor.addMusic(dest)
+        } catch {
+            editor.alert = "Couldn't read that file. \(error.localizedDescription)"
+        }
+    }
 }
+
+// MARK: - Video preview with drag-to-crop
+
+/// Plays the video. Tap to play/pause. On a cropped clip, drag the picture
+/// to choose what stays in frame; double-tap re-centres it.
+struct PreviewArea: View {
+    @EnvironmentObject var editor: Editor
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color.black
+                if editor.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "film").font(.system(size: 40))
+                        Text("Tap + to add videos from Photos").font(.headline)
+                    }
+                    .foregroundColor(.white.opacity(0.7))
+                } else {
+                    PlayerLayerView(player: editor.player)
+                }
+                if editor.isImporting {
+                    ProgressView().tint(.white).scaleEffect(1.4)
+                }
+                if editor.croppableClip != nil, !editor.isPlaying {
+                    VStack {
+                        Spacer()
+                        Label("Drag to reframe", systemImage: "hand.draw")
+                            .font(.caption2)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(8)
+                    }
+                    .allowsHitTesting(false)
+                }
+                if let toast = editor.toast {
+                    Text(toast)
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { v in
+                        // Screen points → output pixels for the shown (aspect-fit) picture.
+                        let rs = editor.renderSize
+                        guard rs.width > 0, rs.height > 0 else { return }
+                        let k = min(geo.size.width / rs.width, geo.size.height / rs.height)
+                        guard k > 0 else { return }
+                        editor.dragCrop(by: CGSize(width: v.translation.width / k,
+                                                   height: v.translation.height / k))
+                    }
+                    .onEnded { _ in editor.endCropDrag() }
+            )
+            .simultaneousGesture(TapGesture(count: 2).onEnded { editor.recentreCrop() })
+            .simultaneousGesture(TapGesture().onEnded { if !editor.isEmpty { editor.togglePlay() } })
+            .animation(.easeInOut(duration: 0.2), value: editor.toast)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// A bare video layer, so taps and drags reach Flatbed instead of the
+/// system player's own controls.
+struct PlayerLayerView: UIViewRepresentable {
+    let player: AVPlayer
+
+    final class LayerView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+
+    func makeUIView(context: Context) -> LayerView {
+        let v = LayerView()
+        v.playerLayer.player = player
+        v.playerLayer.videoGravity = .resizeAspect
+        v.backgroundColor = .black
+        return v
+    }
+
+    func updateUIView(_ uiView: LayerView, context: Context) {
+        uiView.playerLayer.player = player
+    }
+}
+
+// MARK: - Buttons and tray
 
 struct ToolButton: View {
     let title: String
@@ -228,52 +373,194 @@ struct TrayChip: View {
     }
 }
 
-/// Clip blocks, selection, in/out marks and playhead. Drag to scrub.
+// MARK: - Filmstrip timeline
+
+/// Fetches frames for the strip in the background.
+final class Filmstrip: ObservableObject {
+    @Published private(set) var images: [Int: UIImage] = [:]
+    @Published private(set) var count = 0
+    private var key = ""
+    private var generator: AVAssetImageGenerator?
+
+    func update(build: Timeline.Built?, id: UUID, duration: Double, width: CGFloat, height: CGFloat) {
+        guard let build, let vc = build.videoComposition, duration > 0, width > 20, height > 0 else {
+            generator?.cancelAllCGImageGeneration()
+            images = [:]; count = 0; key = ""
+            return
+        }
+        let rs = vc.renderSize
+        let aspect = rs.height > 0 ? rs.width / rs.height : 16.0 / 9.0
+        let n = max(1, Int(ceil(width / max(24, height * aspect))))
+        let newKey = "\(id)-\(n)"
+        guard newKey != key else { return }
+        key = newKey
+        generator?.cancelAllCGImageGeneration()
+        images = [:]
+        count = n
+
+        let gen = AVAssetImageGenerator(asset: build.composition)
+        gen.videoComposition = vc
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: width / CGFloat(n) * 3, height: height * 3)
+        let slack = CMTime(seconds: max(0.05, duration / Double(n) / 2), preferredTimescale: 600)
+        gen.requestedTimeToleranceBefore = slack
+        gen.requestedTimeToleranceAfter = slack
+        generator = gen
+        let times = (0..<n).map { CMTime(seconds: (Double($0) + 0.5) / Double(n) * duration, preferredTimescale: 600) }
+        gen.generateCGImagesAsynchronously(forTimes: times.map { NSValue(time: $0) }) {
+            [weak self] requested, image, _, result, _ in
+            guard result == .succeeded, let image, let i = times.firstIndex(of: requested) else { return }
+            let ui = UIImage(cgImage: image)
+            DispatchQueue.main.async {
+                guard let self, self.key == newKey else { return }
+                self.images[i] = ui
+            }
+        }
+    }
+}
+
+/// Frames, clip joins, the yellow In/Out box with handles, numbered markers,
+/// music bars and the playhead. Drag anywhere to scrub; drag a yellow
+/// handle to move that edge. Both snap to markers and clip joins.
 struct TimelineStrip: View {
     @EnvironmentObject var editor: Editor
+    @StateObject private var filmstrip = Filmstrip()
+    @State private var dragEdge: Bool?          // true = In handle, false = Out handle
+    @State private var dragging = false
 
-    private func xPos(_ t: CMTime, _ width: CGFloat) -> CGFloat {
+    private let handleGrab: CGFloat = 24
+    private let snapDistance: CGFloat = 10
+
+    private func x(_ t: CMTime, _ w: CGFloat) -> CGFloat {
         let total = editor.total.seconds
         guard total > 0, t.isNumeric else { return 0 }
-        return CGFloat(max(0, min(1, t.seconds / total))) * width
+        return CGFloat(max(0, min(1, t.seconds / total))) * w
+    }
+
+    private func time(_ x: CGFloat, _ w: CGFloat) -> CMTime {
+        let total = editor.total.seconds
+        guard total > 0, w > 0 else { return .zero }
+        return CMTime(seconds: Double(max(0, min(1, x / w))) * total, preferredTimescale: 600)
+    }
+
+    private func snapped(_ t: CMTime, _ w: CGFloat) -> CMTime {
+        let px = x(t, w)
+        var best: (CMTime, CGFloat)?
+        for c in editor.snapPoints {
+            let d = abs(x(c, w) - px)
+            if d <= snapDistance, d < (best?.1 ?? .infinity) { best = (c, d) }
+        }
+        return best?.0 ?? t
     }
 
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
+            let trackH = geo.size.height - 12
             let b = Timeline.boundaries(editor.segments)
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(Color.secondary.opacity(0.2))
-                ForEach(0..<max(0, b.count - 1), id: \.self) { i in
-                    Rectangle()
-                        .fill(i % 2 == 0 ? Color.blue.opacity(0.6) : Color.teal.opacity(0.6))
-                        .frame(width: max(1, xPos(b[i + 1], w) - xPos(b[i], w)))
-                        .offset(x: xPos(b[i], w))
+            ZStack(alignment: .topLeading) {
+                // Frames
+                HStack(spacing: 0) {
+                    ForEach(0..<filmstrip.count, id: \.self) { i in
+                        Group {
+                            if let img = filmstrip.images[i] {
+                                Image(uiImage: img).resizable().scaledToFill()
+                            } else {
+                                Color.gray.opacity(0.35)
+                            }
+                        }
+                        .frame(width: w / CGFloat(max(filmstrip.count, 1)), height: trackH)
+                        .clipped()
+                    }
                 }
+                .frame(width: w, height: trackH, alignment: .leading)
+                .background(Color.secondary.opacity(0.2))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .offset(y: 6)
+
+                // Clip joins
+                ForEach(Array(b.dropFirst().dropLast().enumerated()), id: \.offset) { _, t in
+                    Rectangle().fill(Color.white).frame(width: 2, height: trackH)
+                        .overlay(Rectangle().stroke(Color.black, lineWidth: 0.5))
+                        .offset(x: x(t, w) - 1, y: 6)
+                }
+
+                // Music
+                ForEach(Array(editor.musicRanges.enumerated()), id: \.offset) { _, r in
+                    RoundedRectangle(cornerRadius: 2).fill(Color.green)
+                        .frame(width: max(2, x(r.end, w) - x(r.start, w)), height: 5)
+                        .offset(x: x(r.start, w), y: 6 + trackH - 7)
+                }
+
+                // Yellow In/Out box: dim outside, outline, grab handles
                 if let r = editor.selection {
-                    Rectangle()
-                        .fill(Color.accentColor.opacity(0.3))
-                        .overlay(Rectangle().stroke(Color.accentColor, lineWidth: 1.5))
-                        .frame(width: max(2, xPos(r.end, w) - xPos(r.start, w)))
-                        .offset(x: xPos(r.start, w))
+                    let x0 = x(r.start, w), x1 = max(x(r.end, w), x0 + 2)
+                    Color.black.opacity(0.45).frame(width: x0, height: trackH).offset(y: 6)
+                    Color.black.opacity(0.45).frame(width: max(0, w - x1), height: trackH).offset(x: x1, y: 6)
+                    RoundedRectangle(cornerRadius: 5)
+                        .stroke(Color.yellow, lineWidth: 3)
+                        .frame(width: x1 - x0, height: trackH + 8)
+                        .offset(x: x0, y: 2)
+                    ForEach([x0, x1 - 10], id: \.self) { hx in
+                        RoundedRectangle(cornerRadius: 3).fill(Color.yellow)
+                            .frame(width: 10, height: trackH + 8)
+                            .overlay(Capsule().fill(Color.black.opacity(0.45)).frame(width: 2, height: 14))
+                            .offset(x: hx, y: 2)
+                    }
                 }
-                ForEach([editor.inPoint, editor.outPoint].compactMap { $0 }, id: \.seconds) { t in
-                    Rectangle().fill(Color.yellow).frame(width: 2).offset(x: xPos(t, w) - 1)
+
+                // Markers
+                ForEach(Array(editor.markers.enumerated()), id: \.offset) { i, m in
+                    let mx = x(m, w)
+                    Rectangle().fill(Color.blue).frame(width: 2, height: trackH).offset(x: mx - 1, y: 6)
+                    Text("\(i + 1)")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 3)
+                        .background(Color.blue, in: RoundedRectangle(cornerRadius: 3))
+                        .offset(x: mx - 1, y: 7)
                 }
-                Rectangle()
-                    .fill(Color.red)
-                    .frame(width: 2)
-                    .offset(x: xPos(editor.playhead, w) - 1)
+
+                // Playhead
+                Rectangle().fill(Color.red).frame(width: 2, height: geo.size.height)
+                    .offset(x: x(editor.playhead, w) - 1)
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                let total = editor.total.seconds
-                guard total > 0, w > 0 else { return }
-                editor.pause()
-                let f = Double(max(0, min(1, v.location.x / w)))
-                editor.seek(CMTime(seconds: f * total, preferredTimescale: 600))
+                guard editor.total.seconds > 0, w > 0 else { return }
+                if !dragging {
+                    dragging = true
+                    editor.pause()
+                    dragEdge = nil
+                    if let r = editor.selection {
+                        let d0 = abs(v.startLocation.x - x(r.start, w))
+                        let d1 = abs(v.startLocation.x - x(r.end, w))
+                        if min(d0, d1) <= handleGrab { dragEdge = d0 <= d1 }
+                    }
+                }
+                let t = snapped(time(v.location.x, w), w)
+                let minLength = CMTime(value: 1, timescale: 30)
+                if let isStart = dragEdge, let r = editor.selection {
+                    if isStart {
+                        let s = max(.zero, min(t, r.end - minLength))
+                        editor.setRange(s, r.end)
+                        editor.seek(s)
+                    } else {
+                        let e = min(editor.total, max(t, r.start + minLength))
+                        editor.setRange(r.start, e)
+                        editor.seek(e)
+                    }
+                } else {
+                    editor.seek(t)
+                }
+            }.onEnded { _ in
+                dragging = false
+                dragEdge = nil
             })
+            .task(id: "\(editor.buildID)-\(Int(w))") {
+                filmstrip.update(build: editor.currentBuild, id: editor.buildID,
+                                 duration: editor.total.seconds, width: w, height: trackH)
+            }
         }
     }
 }
