@@ -26,6 +26,18 @@ jobs:
       - name: Show errors
         if: failure()
         run: grep -E "error:" build-ios.log | sort -u | head -60 || true
+      - name: Build an unsigned IPA for sideloading
+        run: |
+          set -o pipefail
+          xcodebuild -project FlatbedMobile.xcodeproj -target Flatbed \
+            -sdk iphoneos -configuration Release SYMROOT="$PWD/build/ios" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build-ipa.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/ios/Release-iphoneos/Flatbed.app
+          mkdir -p /tmp/ipa/Payload
+          cp -R build/ios/Release-iphoneos/Flatbed.app /tmp/ipa/Payload/
+          (cd /tmp/ipa && zip -qry Flatbed.ipa Payload)
+          ls -la /tmp/ipa/Flatbed.ipa
       - name: Launch in simulator and take a screenshot
         run: |
           UDID=$(xcrun simctl list devices available | grep -m1 -E "^ +iPhone [0-9]+ \(" | grep -oE "[0-9A-F-]{36}")
@@ -48,3 +60,12 @@ jobs:
           git add iphone.png
           git commit -qm "Simulator screenshot for $GITHUB_SHA"
           git push -f origin screenshots
+      - name: Save the IPA to the downloads-ios branch
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git checkout --orphan downloads-ios
+          git rm -rfq .
+          cp /tmp/ipa/Flatbed.ipa .
+          git add Flatbed.ipa
+          git commit -qm "IPA for $GITHUB_SHA"
+          git push -f origin downloads-ios
