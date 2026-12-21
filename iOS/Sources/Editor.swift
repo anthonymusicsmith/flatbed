@@ -137,6 +137,19 @@ final class Editor: ObservableObject {
         applyLoop()
     }
 
+    /// Selects the whole clip at time t (double-tap a clip on the strip).
+    func selectClip(at t: CMTime) {
+        guard let i = Timeline.index(at: t, in: segments) else { return }
+        let b = Timeline.boundaries(segments)
+        setRange(b[i], b[i + 1])
+        flash("Clip \(i + 1) selected")
+    }
+
+    func selectAll() {
+        guard !isEmpty else { return }
+        setRange(.zero, total)
+    }
+
     func clearSelection() {
         inPoint = nil
         outPoint = nil

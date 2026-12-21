@@ -22,3 +22,4 @@ One line each, newest at the bottom.
 - 2026-12-21 Music level is 0-100% in 10% steps via Music Louder/Quieter (AVAudioMix volume can't exceed 100%).
 - 2026-12-21 Owner approved merging music changes to main.
 - 2026-12-21 With a selection, Play starts at the In point unless the playhead is already inside the range (owner request); playback doesn't stop at Out unless Loop is on.
+- 2026-12-21 Double-tap/double-click a clip on the strip selects the whole clip (owner request); iPhone More menu gains Select This Clip and Select All.

@@ -232,6 +232,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
         timeline.onSeek = { [weak self] t in self?.seek(t) }
         timeline.onSelect = { [weak self] r in self?.setSelection(r) }
+        timeline.onSelectClip = { [weak self] t in self?.selectClip(at: t) }
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("marker"))
         column.title = "Markers"
@@ -618,6 +619,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             .map { $0 >= r.end ? $0 - r.duration : $0 }
         doc.apply(Timeline.remove(doc.segments, r), markers: markers,
                   music: MusicEdits.removing(doc.music, r), actionName: name)
+    }
+
+    /// Double-click a clip on the strip to select all of it.
+    private func selectClip(at t: CMTime) {
+        guard let i = Timeline.index(at: t, in: segments) else { return }
+        let b = Timeline.boundaries(segments)
+        setSelection(CMTimeRange(start: b[i], end: b[i + 1]))
+        seek(b[i])
+        flash("Clip \(i + 1) selected")
     }
 
     @objc(selectAll:) func selectEverything(_ sender: Any?) {

@@ -127,6 +127,10 @@ struct EditorView: View {
             ToolButton(title: "Marker", icon: "bookmark", enabled: !editor.isEmpty) { editor.toggleMarker() }
             Menu {
                 Section {
+                    Button { editor.selectClip(at: editor.playhead) } label: {
+                        Label("Select This Clip", systemImage: "rectangle.dashed")
+                    }
+                    Button { editor.selectAll() } label: { Label("Select All", systemImage: "rectangle.on.rectangle") }
                     Button { editor.trim() } label: { Label("Trim to Selection", systemImage: "crop") }
                         .disabled(!hasSelection)
                     Button { editor.clearSelection() } label: { Label("Clear Selection", systemImage: "xmark") }
@@ -567,6 +571,8 @@ struct TimelineStrip: View {
                 dragging = false
                 dragEdge = nil
             })
+            // Double-tap a clip to select all of it.
+            .simultaneousGesture(TapGesture(count: 2).onEnded { editor.selectClip(at: editor.playhead) })
             .task(id: "\(editor.buildID)-\(Int(w))") {
                 filmstrip.update(build: editor.currentBuild, id: editor.buildID,
                                  duration: editor.total.seconds, width: w, height: trackH)

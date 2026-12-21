@@ -24,6 +24,8 @@ final class TimelineView: NSView {
 
     var onSeek: ((CMTime) -> Void)?
     var onSelect: ((CMTimeRange?) -> Void)?
+    /// Double-click: select the whole clip at this time.
+    var onSelectClip: ((CMTime) -> Void)?
 
     private let inset: CGFloat = 12
     private let edgeGrab: CGFloat = 8
@@ -289,6 +291,10 @@ final class TimelineView: NSView {
     override func mouseDown(with event: NSEvent) {
         guard hasLength else { return }
         let x = convert(event.locationInWindow, from: nil).x
+        if event.clickCount == 2 {
+            onSelectClip?(time(at: x))
+            return
+        }
         let t = snapped(time(at: x))
 
         if let s = selection {
