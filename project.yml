@@ -12,6 +12,7 @@ targets:
       - path: iOS/Sources
       - path: Sources/Timeline.swift
       - path: Sources/AudioLevel.swift
+      - path: Sources/Compositor.swift
       - path: iOS/Assets.xcassets
     info:
       path: iOS/Info.plist

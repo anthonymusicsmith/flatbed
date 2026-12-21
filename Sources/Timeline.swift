@@ -251,6 +251,9 @@ enum Timeline {
             vc.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
             vc.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
             vc.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+            #if os(iOS)
+            vc.customVideoCompositorClass = BGRACompositor.self
+            #endif
             vc.instructions = instructions
             videoComposition = vc
         }

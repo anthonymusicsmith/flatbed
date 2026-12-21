@@ -15,3 +15,5 @@ One line each, newest at the bottom.
 - 2026-12-21 Work happens on `dev`; merging to `main` (which publishes the Mac app download and the IPA) waits for the owner's OK.
 - 2026-12-21 Appetize test uploads allowed from `dev` too: it's a private test link, not production.
 - 2026-12-21 Test videos live in Tests/Fixtures (made once with ffmpeg); CI no longer installs ffmpeg, which hung on Intel runners. Steps have time limits.
+- 2026-12-21 Video layout output pinned to Rec. 709 SDR: iPhone's screen layer rejected the default pixel format (error -19230). HDR clips get shown/saved as SDR.
+- 2026-12-21 iPhone uses a small Core Image compositor that outputs BGRA frames; Rec. 709 tagging alone didn't stop the -19230 pixel-format failure. Mac keeps Apple's built-in renderer.
