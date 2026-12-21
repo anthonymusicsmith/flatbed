@@ -404,7 +404,7 @@ final class Filmstrip: ObservableObject {
         }
         let rs = vc.renderSize
         let aspect = rs.height > 0 ? rs.width / rs.height : 16.0 / 9.0
-        let n = max(1, Int(ceil(width / max(24, height * aspect))))
+        let n = min(150, max(1, Int(ceil(width / max(24, height * aspect)))))
         let newKey = "\(id)-\(n)"
         guard newKey != key else { return }
         key = newKey
@@ -434,27 +434,48 @@ final class Filmstrip: ObservableObject {
 }
 
 /// Frames, clip joins, the yellow In/Out box with handles, numbered markers,
-/// music bars and the playhead. Drag anywhere to scrub; drag a yellow
-/// handle to move that edge. Both snap to markers and clip joins.
+/// music bars and the playhead. Drag to scrub; drag a yellow handle to move
+/// that edge; both snap to markers and clip joins. Pinch to zoom in: while
+/// zoomed the playhead stays centred and sliding moves the timeline under it.
 struct TimelineStrip: View {
     @EnvironmentObject var editor: Editor
     @StateObject private var filmstrip = Filmstrip()
     @State private var dragEdge: Bool?          // true = In handle, false = Out handle
     @State private var dragging = false
+    @State private var pinching = false
+    @State private var zoom: CGFloat = 1
+    @State private var zoomBase: CGFloat = 1
+    @State private var frozenStart: Double?
+    @State private var dragStartPlayhead: Double = 0
 
     private let handleGrab: CGFloat = 24
     private let snapDistance: CGFloat = 10
+    private let maxZoom: CGFloat = 60
+
+    private var zoomed: Bool { zoom > 1.01 }
+
+    /// The stretch of time the strip shows: everything, or (zoomed) a window
+    /// centred on the playhead.
+    private func window() -> (start: Double, dur: Double) {
+        let total = editor.total.seconds
+        guard total > 0 else { return (0, 1) }
+        guard zoomed else { return (0, total) }
+        let dur = total / Double(zoom)
+        return (frozenStart ?? (editor.playhead.seconds - dur / 2), dur)
+    }
 
     private func x(_ t: CMTime, _ w: CGFloat) -> CGFloat {
-        let total = editor.total.seconds
-        guard total > 0, t.isNumeric else { return 0 }
-        return CGFloat(max(0, min(1, t.seconds / total))) * w
+        guard t.isNumeric else { return 0 }
+        let win = window()
+        return CGFloat((t.seconds - win.start) / win.dur) * w
     }
 
     private func time(_ x: CGFloat, _ w: CGFloat) -> CMTime {
         let total = editor.total.seconds
         guard total > 0, w > 0 else { return .zero }
-        return CMTime(seconds: Double(max(0, min(1, x / w))) * total, preferredTimescale: 600)
+        let win = window()
+        let s = max(0, min(total, win.start + Double(x / w) * win.dur))
+        return CMTime(seconds: s, preferredTimescale: 600)
     }
 
     private func snapped(_ t: CMTime, _ w: CGFloat) -> CMTime {
@@ -472,8 +493,9 @@ struct TimelineStrip: View {
             let w = geo.size.width
             let trackH = geo.size.height - 12
             let b = Timeline.boundaries(editor.segments)
+            let stripW = w * zoom
             ZStack(alignment: .topLeading) {
-                // Frames
+                // Frames (the whole video, stretched by the zoom and slid into view)
                 HStack(spacing: 0) {
                     ForEach(0..<filmstrip.count, id: \.self) { i in
                         Group {
@@ -483,14 +505,14 @@ struct TimelineStrip: View {
                                 Color.gray.opacity(0.35)
                             }
                         }
-                        .frame(width: w / CGFloat(max(filmstrip.count, 1)), height: trackH)
+                        .frame(width: stripW / CGFloat(max(filmstrip.count, 1)), height: trackH)
                         .clipped()
                     }
                 }
-                .frame(width: w, height: trackH, alignment: .leading)
+                .frame(width: stripW, height: trackH, alignment: .leading)
                 .background(Color.secondary.opacity(0.2))
                 .clipShape(RoundedRectangle(cornerRadius: 6))
-                .offset(y: 6)
+                .offset(x: x(.zero, w), y: 6)
 
                 // Clip joins
                 ForEach(Array(b.dropFirst().dropLast().enumerated()), id: \.offset) { _, t in
@@ -509,8 +531,10 @@ struct TimelineStrip: View {
                 // Yellow In/Out box: dim outside, outline, grab handles
                 if let r = editor.selection {
                     let x0 = x(r.start, w), x1 = max(x(r.end, w), x0 + 2)
-                    Color.black.opacity(0.45).frame(width: x0, height: trackH).offset(y: 6)
-                    Color.black.opacity(0.45).frame(width: max(0, w - x1), height: trackH).offset(x: x1, y: 6)
+                    Color.black.opacity(0.45).frame(width: max(0, x0 - x(.zero, w)), height: trackH)
+                        .offset(x: x(.zero, w), y: 6)
+                    Color.black.opacity(0.45).frame(width: max(0, x(editor.total, w) - x1), height: trackH)
+                        .offset(x: x1, y: 6)
                     RoundedRectangle(cornerRadius: 5)
                         .stroke(Color.yellow, lineWidth: 3)
                         .frame(width: x1 - x0, height: trackH + 8)
@@ -538,23 +562,37 @@ struct TimelineStrip: View {
                 // Playhead
                 Rectangle().fill(Color.red).frame(width: 2, height: geo.size.height)
                     .offset(x: x(editor.playhead, w) - 1)
+
+                if zoomed {
+                    Text(String(format: "%.0f×", zoom))
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .offset(x: w - 34, y: -2)
+                        .allowsHitTesting(false)
+                }
             }
+            .frame(width: w, height: geo.size.height, alignment: .topLeading)
+            .clipped()
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                guard editor.total.seconds > 0, w > 0 else { return }
+                guard !pinching, editor.total.seconds > 0, w > 0 else { return }
                 if !dragging {
                     dragging = true
                     editor.pause()
                     dragEdge = nil
+                    dragStartPlayhead = editor.playhead.seconds
                     if let r = editor.selection {
                         let d0 = abs(v.startLocation.x - x(r.start, w))
                         let d1 = abs(v.startLocation.x - x(r.end, w))
                         if min(d0, d1) <= handleGrab { dragEdge = d0 <= d1 }
                     }
+                    // Hold the zoomed view still while a handle is dragged.
+                    if zoomed, dragEdge != nil { frozenStart = window().start }
                 }
-                let t = snapped(time(v.location.x, w), w)
                 let minLength = CMTime(value: 1, timescale: 30)
                 if let isStart = dragEdge, let r = editor.selection {
+                    let t = snapped(time(v.location.x, w), w)
                     if isStart {
                         let s = max(.zero, min(t, r.end - minLength))
                         editor.setRange(s, r.end)
@@ -564,18 +602,34 @@ struct TimelineStrip: View {
                         editor.setRange(r.start, e)
                         editor.seek(e)
                     }
+                } else if zoomed {
+                    // Slide the timeline under the centred playhead.
+                    let dur = editor.total.seconds / Double(zoom)
+                    let s = dragStartPlayhead - Double(v.translation.width / w) * dur
+                    editor.seek(CMTime(seconds: max(0, min(editor.total.seconds, s)), preferredTimescale: 600))
                 } else {
-                    editor.seek(t)
+                    editor.seek(snapped(time(v.location.x, w), w))
                 }
             }.onEnded { _ in
                 dragging = false
                 dragEdge = nil
+                frozenStart = nil
             })
+            .simultaneousGesture(MagnificationGesture()
+                .onChanged { scale in
+                    pinching = true
+                    zoom = max(1, min(maxZoom, zoomBase * scale))
+                }
+                .onEnded { _ in
+                    pinching = false
+                    if zoom < 1.05 { zoom = 1 }
+                    zoomBase = zoom
+                })
             // Double-tap a clip to select all of it.
             .simultaneousGesture(TapGesture(count: 2).onEnded { editor.selectClip(at: editor.playhead) })
-            .task(id: "\(editor.buildID)-\(Int(w))") {
+            .task(id: "\(editor.buildID)-\(Int(w))-\(Int(zoomBase * 4))") {
                 filmstrip.update(build: editor.currentBuild, id: editor.buildID,
-                                 duration: editor.total.seconds, width: w, height: trackH)
+                                 duration: editor.total.seconds, width: w * zoomBase, height: trackH)
             }
         }
     }

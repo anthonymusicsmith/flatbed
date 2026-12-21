@@ -23,3 +23,5 @@ One line each, newest at the bottom.
 - 2026-12-21 Owner approved merging music changes to main.
 - 2026-12-21 With a selection, Play starts at the In point unless the playhead is already inside the range (owner request); playback doesn't stop at Out unless Loop is on.
 - 2026-12-21 Double-tap/double-click a clip on the strip selects the whole clip (owner request); iPhone More menu gains Select This Clip and Select All.
+- 2026-12-21 Owner approved merging play-from-In and clip selection to main and updating the phone.
+- iPhone strip pinch-to-zoom (up to 60×): when zoomed the playhead stays centred and sliding moves the timeline under it (iMovie-style) — easiest way to land on an exact frame with a thumb. Yellow handles freeze the view while dragged. Frames capped at 150 so deep zoom doesn't stall loading.
