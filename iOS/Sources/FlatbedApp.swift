@@ -59,7 +59,7 @@ struct FlatbedApp: App {
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
             let p = editor.player
             let layer = PlayerLayerView.lastLayer
-            let report = "edited: time=\(p.currentTime().seconds) control=\(p.timeControlStatus.rawValue) layerReady=\(layer?.isReadyForDisplay ?? false)\n" + Editor.rateLog.joined(separator: "\n")
+            let report = "edited: time=\(p.currentTime().seconds) control=\(p.timeControlStatus.rawValue) layerReady=\(layer?.isReadyForDisplay ?? false)"
             editor.pause()
             try? report.write(to: docs.appendingPathComponent("demo-report.txt"), atomically: true, encoding: .utf8)
         }
