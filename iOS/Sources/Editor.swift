@@ -84,7 +84,7 @@ final class Editor: ObservableObject {
 
     func togglePlay() {
         if player.rate == 0 {
-            if looping, let r = selection, !(playhead >= r.start && playhead < r.end) {
+            if let r = selection, !(playhead >= r.start && playhead < r.end) {
                 seek(r.start)
             } else if playhead >= total {
                 seek(.zero)

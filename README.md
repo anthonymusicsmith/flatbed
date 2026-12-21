@@ -34,7 +34,7 @@ Named after the flatbed editing tables film editors used to cut on by hand.
 - **File → Save Audio Only** saves the soundtrack as an M4A next to the video, no dialog.
 - **File → Open With** hands the video to any app that can open it, like Permute or Compressor for heavy converting. Unsaved changes are saved first.
 - **⌥⌘I**, or a click on the status bar, lets you type exact In and Out times (1:23.4, 83.4 or 1:02:03.5).
-- **Space** plays and pauses. **← →** step a frame. **⇧← ⇧→** jump a second. **Esc** clears the selection.
+- **Space** plays and pauses. With a yellow range, play starts from its In point (unless the playhead is already inside the range). **← →** step a frame. **⇧← ⇧→** jump a second. **Esc** clears the selection.
 
 Clips with different sizes or orientations (say, an iPhone video pasted into a screen recording) are scaled to fit the first clip's frame.
 

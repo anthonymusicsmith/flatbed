@@ -20,3 +20,5 @@ One line each, newest at the bottom.
 - 2026-12-21 Owner approved merging dev to main (iPhone playback fix, Intel CI).
 - 2026-12-21 Music follows edits; music spanning a cut keeps playing continuously (no jump in the song); music starting inside a removed section loses that part.
 - 2026-12-21 Music level is 0-100% in 10% steps via Music Louder/Quieter (AVAudioMix volume can't exceed 100%).
+- 2026-12-21 Owner approved merging music changes to main.
+- 2026-12-21 With a selection, Play starts at the In point unless the playhead is already inside the range (owner request); playback doesn't stop at Out unless Loop is on.

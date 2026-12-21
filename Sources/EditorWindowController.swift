@@ -1031,7 +1031,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     @objc func togglePlay(_ sender: Any?) {
         if player.rate == 0 {
-            if looping, let r = selection, !(now >= r.start && now < r.end) {
+            if let r = selection, !(now >= r.start && now < r.end) {
                 seek(r.start)
             } else if now >= total {
                 seek(.zero)
