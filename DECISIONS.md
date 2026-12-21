@@ -14,3 +14,4 @@ One line each, newest at the bottom.
 - 2026-12-21 CI selects the newest non-beta Xcode on the runner: the Intel image's default Xcode has an older MediaToolbox signature.
 - 2026-12-21 Work happens on `dev`; merging to `main` (which publishes the Mac app download and the IPA) waits for the owner's OK.
 - 2026-12-21 Appetize test uploads allowed from `dev` too: it's a private test link, not production.
+- 2026-12-21 Test videos live in Tests/Fixtures (made once with ffmpeg); CI no longer installs ffmpeg, which hung on Intel runners. Steps have time limits.
