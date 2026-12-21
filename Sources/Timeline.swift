@@ -245,6 +245,12 @@ enum Timeline {
             let vc = AVMutableVideoComposition()
             vc.renderSize = renderSize
             vc.frameDuration = frameDuration
+            // Plain HD (Rec. 709) colour: otherwise the iPhone's screen layer
+            // can be handed frames in a format it rejects ("image queue does
+            // not support this pixel format") and playback stops.
+            vc.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+            vc.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+            vc.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
             vc.instructions = instructions
             videoComposition = vc
         }
