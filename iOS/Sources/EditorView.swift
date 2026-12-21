@@ -326,7 +326,9 @@ struct PlayerLayerView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: LayerView, context: Context) {
-        uiView.playerLayer.player = player
+        // SwiftUI calls this on every refresh (many times a second while
+        // playing). Re-attaching the player each time stops it drawing.
+        if uiView.playerLayer.player !== player { uiView.playerLayer.player = player }
     }
 }
 
