@@ -67,8 +67,20 @@ final class Editor: ObservableObject {
     private var rateObservation: NSKeyValueObservation?
 
     init() {
+        NotificationCenter.default.addObserver(forName: AVPlayer.rateDidChangeNotification, object: player, queue: .main) { n in
+            let reason = (n.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason)?.rawValue ?? "none"
+            Editor.rateLog.append("rateDidChange reason=\(reason) rate=\(self.player.rate) control=\(self.player.timeControlStatus.rawValue) waiting=\(self.player.reasonForWaitingToPlay?.rawValue ?? "-")")
+        }
+        for name in [AVPlayerItem.failedToPlayToEndTimeNotification, AVPlayerItem.newErrorLogEntryNotification,
+                     AVPlayerItem.playbackStalledNotification, AVPlayerItem.didPlayToEndTimeNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { n in
+                let item = n.object as? AVPlayerItem
+                let err = n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
+                Editor.rateLog.append("\(name.rawValue) mine=\(item === self.player.currentItem) err=\(err.map { "\($0.domain) \($0.code) \($0.userInfo)" } ?? "-") log=\(item?.errorLog()?.events.map { "\($0.errorStatusCode) \($0.errorDomain) \($0.errorComment ?? "")" } ?? [])")
+            }
+        }
         rateObservation = player.observe(\.rate, options: [.old, .new]) { p, change in
-            let frames = Thread.callStackSymbols.dropFirst().prefix(14)
+            let frames = Thread.callStackSymbols.dropFirst().dropFirst(7).prefix(8)
                 .map { $0.split(separator: " ", omittingEmptySubsequences: true).dropFirst(3).joined(separator: " ") }
             Editor.rateLog.append("rate \(change.oldValue ?? -1) -> \(change.newValue ?? -1) at t=\(p.currentTime().seconds) main=\(Thread.isMainThread)\n    " + frames.joined(separator: "\n    "))
         }
