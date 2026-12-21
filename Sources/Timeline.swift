@@ -68,7 +68,7 @@ enum MusicEdits {
     }
 
     static func changingVolume(_ music: [MusicClip], by delta: Float) -> [MusicClip] {
-        music.map { var c = $0; c.volume = max(0, min(1, (c.volume + delta) * 10).rounded() / 10); return c }
+        music.map { var c = $0; c.volume = max(0, min(1, ((c.volume + delta) * 10).rounded() / 10)); return c }
     }
 }
 

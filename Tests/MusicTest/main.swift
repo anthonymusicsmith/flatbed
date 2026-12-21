@@ -22,7 +22,7 @@ let trimmed = MusicEdits.trimming(m, to: CMTimeRange(start: t(5), end: t(8)))[0]
 check(near(trimmed.at, 0) && near(trimmed.offset, 1), "trim keeps the right part of the song")
 check(MusicEdits.trimming(m, to: CMTimeRange(start: t(0), end: t(3))).isEmpty, "trim before music drops it")
 let quieter = MusicEdits.changingVolume(m, by: -0.3)
-check(abs(quieter[0].volume - 0.7) < 0.001, "Music Quieter x3 gives 70%")
+check(abs(quieter[0].volume - 0.7) < 0.001, "Music Quieter by 30% gives 70%")
 check(MusicEdits.changingVolume(m, by: 0.1)[0].volume == 1, "Music Louder stops at 100%")
 
 let built = Timeline.build([video], music: quieter)
