@@ -62,7 +62,16 @@ final class Editor: ObservableObject {
         return CMTimeRange(start: i, end: o)
     }
 
+    /// Debug trace of play/pause changes (read by the automated demo check).
+    static var rateLog: [String] = []
+    private var rateObservation: NSKeyValueObservation?
+
     init() {
+        rateObservation = player.observe(\.rate, options: [.old, .new]) { p, change in
+            let frames = Thread.callStackSymbols.dropFirst().prefix(14)
+                .map { $0.split(separator: " ", omittingEmptySubsequences: true).dropFirst(3).joined(separator: " ") }
+            Editor.rateLog.append("rate \(change.oldValue ?? -1) -> \(change.newValue ?? -1) at t=\(p.currentTime().seconds) main=\(Thread.isMainThread)\n    " + frames.joined(separator: "\n    "))
+        }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30),
                                                       queue: .main) { [weak self] t in
             guard let self else { return }
