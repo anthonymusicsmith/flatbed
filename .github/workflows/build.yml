@@ -28,6 +28,10 @@ jobs:
         run: |
           xcrun -sdk macosx swiftc -module-name Flatbed Sources/Timeline.swift Sources/AudioLevel.swift Tests/LevelTest/main.swift -o /tmp/level-test
           /tmp/level-test Tests/Fixtures/loud.mp4 Tests/Fixtures/quiet.mp4 /tmp/level-out.m4a
+      - name: Test music following edits
+        run: |
+          xcrun -sdk macosx swiftc -module-name Flatbed Sources/Timeline.swift Sources/AudioLevel.swift Tests/MusicTest/main.swift -o /tmp/music-test
+          /tmp/music-test Tests/Fixtures/demo.mp4 Tests/Fixtures/loud.mp4
       - name: Make DMG
         run: |
           mkdir -p build/dmg
