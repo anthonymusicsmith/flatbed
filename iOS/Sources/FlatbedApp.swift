@@ -70,6 +70,26 @@ struct FlatbedApp: App {
         let fresh = AVPlayer(playerItem: freshItem)
         fresh.isMuted = true
         fresh.play()
+        let endItem = AVPlayerItem(asset: built.composition)
+        endItem.videoComposition = built.videoComposition
+        endItem.forwardPlaybackEndTime = .invalid
+        let withEnd = AVPlayer(playerItem: endItem)
+        withEnd.isMuted = true
+        withEnd.play()
+        let layerItem = AVPlayerItem(asset: built.composition)
+        layerItem.videoComposition = built.videoComposition
+        let withLayer = AVPlayer(playerItem: layerItem)
+        withLayer.isMuted = true
+        let testLayer = AVPlayerLayer(player: withLayer)
+        testLayer.frame = CGRect(x: 0, y: 0, width: 320, height: 180)
+        PlayerLayerView.lastLayer?.addSublayer(testLayer)
+        withLayer.play()
+        let seekItem = AVPlayerItem(asset: built.composition)
+        seekItem.videoComposition = built.videoComposition
+        let withSeek = AVPlayer(playerItem: seekItem)
+        withSeek.isMuted = true
+        withSeek.seek(to: CMTime(seconds: 7, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        withSeek.play()
         final class Validator: NSObject, AVVideoCompositionValidationHandling {
             var problems: [String] = []
             func videoComposition(_ vc: AVVideoComposition, shouldContinueValidatingAfterFindingInvalidValueForKey key: String) -> Bool { problems.append("invalid \(key)"); return true }
@@ -91,12 +111,16 @@ struct FlatbedApp: App {
                 "edited: layerReady=\(layer?.isReadyForDisplay ?? false) videoRect=\(layer?.videoRect ?? .zero)",
                 "edited: hasVideoComposition=\(item?.videoComposition != nil) hasAudioMix=\(item?.audioMix != nil) tracks=\(item?.asset.tracks.map { "\($0.mediaType.rawValue)#\($0.trackID)" } ?? [])",
                 "noLayout: time=\(noLayout.currentTime().seconds) control=\(noLayout.timeControlStatus.rawValue)",
+                "withEnd(.invalid): time=\(withEnd.currentTime().seconds) control=\(withEnd.timeControlStatus.rawValue) end=\(endItem.forwardPlaybackEndTime.seconds)",
+                "withLayer: time=\(withLayer.currentTime().seconds) control=\(withLayer.timeControlStatus.rawValue)",
+                "withSeek: time=\(withSeek.currentTime().seconds) control=\(withSeek.timeControlStatus.rawValue)",
+                "editedEnd=\(item?.forwardPlaybackEndTime.seconds ?? -1) editedEndValid=\(item?.forwardPlaybackEndTime.isValid ?? false) editedDuration=\(item?.duration.seconds ?? -1)",
                 "fresh: time=\(fresh.currentTime().seconds) control=\(fresh.timeControlStatus.rawValue) error=\(String(describing: freshItem.error))",
                 "validation: valid=\(valid) problems=\(validator.problems) compDuration=\(built.composition.duration.seconds) instr=\(built.videoComposition?.instructions.map { "\($0.timeRange.start.seconds)-\($0.timeRange.end.seconds)" } ?? []) render=\(built.videoComposition?.renderSize ?? .zero) frame=\(built.videoComposition?.frameDuration.seconds ?? 0)",
                 "plain: time=\(plain.currentTime().seconds) rate=\(plain.rate) control=\(plain.timeControlStatus.rawValue) waiting=\(plain.reasonForWaitingToPlay?.rawValue ?? "-") status=\(plain.currentItem?.status.rawValue ?? -1)",
             ].joined(separator: "\n")
             plain.pause()
-            noLayout.pause(); fresh.pause()
+            noLayout.pause(); fresh.pause(); withEnd.pause(); withLayer.pause(); withSeek.pause()
             try? report.write(to: docs.appendingPathComponent("demo-report.txt"), atomically: true, encoding: .utf8)
         }
     }
