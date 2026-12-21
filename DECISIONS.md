@@ -1,0 +1,16 @@
+# Decisions
+
+One line each, newest at the bottom.
+
+- 2026-12-19 Mac app is native Swift/AppKit, no Xcode project: `build.sh` + swiftc keeps it tiny and buildable from the command line.
+- 2026-12-19 Edits are a list of source-file segments; nothing re-encodes until save. Makes cut/copy/paste instant.
+- 2026-12-19 Universal Mac build (arm64 + x86_64), macOS 12+, because the main user's Mac is Intel.
+- 2026-12-20 Clips fill the first clip's frame by default; F flips to fit. Avoids a "choose aspect" dialog.
+- 2026-12-20 Markers saved as a hidden xattr on the video file, so the video itself isn't rewritten for marker-only saves.
+- 2026-12-20 Volume matching references the first clip, capped at +/-18 dB, with a soft limiter (MTAudioProcessingTap).
+- 2026-12-20 Removed "Save Smaller Copy"; File > Open With hands off to Permute/Compressor instead (avoid bloat).
+- 2026-12-21 Repo made public by the owner; GitHub Actions minutes are free for public repos.
+- 2026-12-21 CI moved to macos-15-intel: Apple-silicon runner queues were timing out for capacity.
+- 2026-12-21 CI selects the newest non-beta Xcode on the runner: the Intel image's default Xcode has an older MediaToolbox signature.
+- 2026-12-21 Work happens on `dev`; merging to `main` (which publishes the Mac app download and the IPA) waits for the owner's OK.
+- 2026-12-21 Appetize test uploads allowed from `dev` too: it's a private test link, not production.
