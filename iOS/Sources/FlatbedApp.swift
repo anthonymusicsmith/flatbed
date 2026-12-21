@@ -90,6 +90,12 @@ struct FlatbedApp: App {
         withSeek.isMuted = true
         withSeek.seek(to: CMTime(seconds: 7, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         withSeek.play()
+        let loudItem = AVPlayerItem(asset: built.composition)
+        loudItem.videoComposition = built.videoComposition
+        let loud = AVPlayer(playerItem: loudItem)
+        loud.play()
+        let plainLoud = AVPlayer(url: url)
+        plainLoud.play()
         final class Validator: NSObject, AVVideoCompositionValidationHandling {
             var problems: [String] = []
             func videoComposition(_ vc: AVVideoComposition, shouldContinueValidatingAfterFindingInvalidValueForKey key: String) -> Bool { problems.append("invalid \(key)"); return true }
@@ -113,6 +119,10 @@ struct FlatbedApp: App {
                 "noLayout: time=\(noLayout.currentTime().seconds) control=\(noLayout.timeControlStatus.rawValue)",
                 "withEnd(.invalid): time=\(withEnd.currentTime().seconds) control=\(withEnd.timeControlStatus.rawValue) end=\(endItem.forwardPlaybackEndTime.seconds)",
                 "withLayer: time=\(withLayer.currentTime().seconds) control=\(withLayer.timeControlStatus.rawValue)",
+                "unmuted edit: time=\(loud.currentTime().seconds) control=\(loud.timeControlStatus.rawValue)",
+                "unmuted plain file: time=\(plainLoud.currentTime().seconds) control=\(plainLoud.timeControlStatus.rawValue)",
+                "withLayer layerReady=\(testLayer.isReadyForDisplay)",
+                "editor muted=\(editor.player.isMuted) volume=\(editor.player.volume)",
                 "withSeek: time=\(withSeek.currentTime().seconds) control=\(withSeek.timeControlStatus.rawValue)",
                 "editedEnd=\(item?.forwardPlaybackEndTime.seconds ?? -1) editedEndValid=\(item?.forwardPlaybackEndTime.isValid ?? false) editedDuration=\(item?.duration.seconds ?? -1)",
                 "fresh: time=\(fresh.currentTime().seconds) control=\(fresh.timeControlStatus.rawValue) error=\(String(describing: freshItem.error))",
@@ -120,7 +130,7 @@ struct FlatbedApp: App {
                 "plain: time=\(plain.currentTime().seconds) rate=\(plain.rate) control=\(plain.timeControlStatus.rawValue) waiting=\(plain.reasonForWaitingToPlay?.rawValue ?? "-") status=\(plain.currentItem?.status.rawValue ?? -1)",
             ].joined(separator: "\n")
             plain.pause()
-            noLayout.pause(); fresh.pause(); withEnd.pause(); withLayer.pause(); withSeek.pause()
+            noLayout.pause(); fresh.pause(); withEnd.pause(); withLayer.pause(); withSeek.pause(); loud.pause(); plainLoud.pause()
             try? report.write(to: docs.appendingPathComponent("demo-report.txt"), atomically: true, encoding: .utf8)
         }
     }
