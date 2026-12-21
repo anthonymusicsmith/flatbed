@@ -37,14 +37,16 @@ final class VideoDocument: NSDocument {
 
     /// Every edit goes through here so it can be undone. Markers ride along
     /// so they move with the video when you cut or paste.
-    func apply(_ new: [Segment], markers newMarkers: [CMTime]? = nil, actionName: String) {
-        let old = segments, oldMarkers = markers
+    func apply(_ new: [Segment], markers newMarkers: [CMTime]? = nil,
+               music newMusic: [MusicClip]? = nil, actionName: String) {
+        let old = segments, oldMarkers = markers, oldMusic = music
         undoManager?.registerUndo(withTarget: self) { doc in
-            doc.apply(old, markers: oldMarkers, actionName: actionName)
+            doc.apply(old, markers: oldMarkers, music: oldMusic, actionName: actionName)
         }
         undoManager?.setActionName(actionName)
         segments = Timeline.normalize(new)
         if let newMarkers { markers = newMarkers.sorted() }
+        if let newMusic { music = newMusic }
         onChange?()
     }
 

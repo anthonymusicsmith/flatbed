@@ -30,6 +30,7 @@ Named after the flatbed editing tables film editors used to cut on by hand.
 - **Volumes match automatically.** Each clip is measured once and turned up or down to match the first clip, with a soft limiter so boosted clips don't distort. **Clip → Match Volume** switches it off for a clip that should keep its own level.
 - **Clip → Clip Sound Off** silences the clip under the playhead (or every clip in the yellow range). Do it again to bring the sound back.
 - **Drop a music or voiceover file** onto the window (or paste one copied in Finder) and it plays under the video from the playhead. It shows as a green bar on the strip, gets mixed in when you save, and **Clip → Remove Music** takes it off.
+- Music moves with your edits like markers do: paste before it and it shifts later, cut before it and it shifts earlier. Music that spans a cut plays straight through it. **Clip → Music Louder / Music Quieter** set its level in 10% steps.
 - **File → Save Audio Only** saves the soundtrack as an M4A next to the video, no dialog.
 - **File → Open With** hands the video to any app that can open it, like Permute or Compressor for heavy converting. Unsaved changes are saved first.
 - **⌥⌘I**, or a click on the status bar, lets you type exact In and Out times (1:23.4, 83.4 or 1:02:03.5).

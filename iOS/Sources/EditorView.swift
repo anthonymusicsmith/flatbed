@@ -149,6 +149,10 @@ struct EditorView: View {
                 }
                 Section("Music") {
                     Button { importingMusic = true } label: { Label("Add Music from Files…", systemImage: "music.note") }
+                    Button { editor.changeMusicVolume(0.1) } label: { Label("Music Louder", systemImage: "speaker.plus") }
+                        .disabled(!editor.canMusicLouder)
+                    Button { editor.changeMusicVolume(-0.1) } label: { Label("Music Quieter", systemImage: "speaker.minus") }
+                        .disabled(editor.music.isEmpty)
                     Button(role: .destructive) { editor.removeMusic() } label: {
                         Label("Remove Music", systemImage: "music.note.list")
                     }

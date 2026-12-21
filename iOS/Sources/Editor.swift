@@ -173,6 +173,7 @@ final class Editor: ObservableObject {
         clearSelection()
         apply(Timeline.insert(clip, into: segments, at: at),
               markers: markers.map { $0 > at ? $0 + d : $0 },
+              music: MusicEdits.inserting(music, d, at: at),
               seekTo: at + d)
     }
 
@@ -199,14 +200,14 @@ final class Editor: ObservableObject {
         clearSelection()
         let kept = markers.filter { !($0 >= r.start && $0 < r.end) }
             .map { $0 >= r.end ? $0 - r.duration : $0 }
-        apply(Timeline.remove(segments, r), markers: kept, seekTo: r.start)
+        apply(Timeline.remove(segments, r), markers: kept, music: MusicEdits.removing(music, r), seekTo: r.start)
     }
 
     func trim() {
         guard let r = selection else { return }
         clearSelection()
         let kept = markers.filter { $0 >= r.start && $0 <= r.end }.map { $0 - r.start }
-        apply(Timeline.extract(segments, r), markers: kept, seekTo: .zero)
+        apply(Timeline.extract(segments, r), markers: kept, music: MusicEdits.trimming(music, to: r), seekTo: .zero)
     }
 
     func removeFromTray(_ clip: TrayClip) {
@@ -331,6 +332,15 @@ final class Editor: ObservableObject {
         }
         apply(segments, music: music + [MusicClip(asset: asset, at: min(playhead, total))], seekTo: playhead)
         flash("Added music at \(Self.format(playhead))")
+    }
+
+    var canMusicLouder: Bool { music.contains { $0.volume < 0.999 } }
+
+    func changeMusicVolume(_ delta: Float) {
+        guard !music.isEmpty else { return }
+        let new = MusicEdits.changingVolume(music, by: delta)
+        apply(segments, music: new, seekTo: playhead)
+        flash("Music \(Int(((new.first?.volume ?? 1) * 100).rounded()))%")
     }
 
     func removeMusic() {

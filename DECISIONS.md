@@ -17,3 +17,6 @@ One line each, newest at the bottom.
 - 2026-12-21 Test videos live in Tests/Fixtures (made once with ffmpeg); CI no longer installs ffmpeg, which hung on Intel runners. Steps have time limits.
 - 2026-12-21 Video layout output pinned to Rec. 709 SDR: iPhone's screen layer rejected the default pixel format (error -19230). HDR clips get shown/saved as SDR.
 - 2026-12-21 iPhone uses a small Core Image compositor that outputs BGRA frames; Rec. 709 tagging alone didn't stop the -19230 pixel-format failure. Mac keeps Apple's built-in renderer.
+- 2026-12-21 Owner approved merging dev to main (iPhone playback fix, Intel CI).
+- 2026-12-21 Music follows edits; music spanning a cut keeps playing continuously (no jump in the song); music starting inside a removed section loses that part.
+- 2026-12-21 Music level is 0-100% in 10% steps via Music Louder/Quieter (AVAudioMix volume can't exceed 100%).

@@ -23,8 +23,53 @@ struct Segment {
 /// timeline. It plays over whatever clips are there and stops at the end.
 struct MusicClip {
     let asset: AVAsset
-    let at: CMTime
-    var duration: CMTime { asset.duration }
+    var at: CMTime
+    /// How far into the audio file playback starts (after edits trim its start).
+    var offset: CMTime = .zero
+    /// 0…1. Music Louder / Quieter change this.
+    var volume: Float = 1
+    /// How much of the file is left to play from `offset`.
+    var duration: CMTime { asset.duration - offset }
+}
+
+/// Keeping music in step with edits, the way markers are.
+/// Music that spans a cut keeps playing straight through it (no jump in the
+/// song); music that starts inside a removed section loses that part.
+enum MusicEdits {
+    static func inserting(_ music: [MusicClip], _ d: CMTime, at t: CMTime) -> [MusicClip] {
+        music.map { var c = $0; if c.at >= t { c.at = c.at + d }; return c }
+    }
+
+    static func removing(_ music: [MusicClip], _ r: CMTimeRange) -> [MusicClip] {
+        music.compactMap {
+            var c = $0
+            if c.at >= r.end {
+                c.at = c.at - r.duration
+            } else if c.at >= r.start {
+                c.offset = c.offset + (r.end - c.at)
+                c.at = r.start
+            }
+            return c.duration > .zero ? c : nil
+        }
+    }
+
+    static func trimming(_ music: [MusicClip], to r: CMTimeRange) -> [MusicClip] {
+        music.compactMap {
+            var c = $0
+            guard c.at < r.end else { return nil }
+            if c.at < r.start {
+                c.offset = c.offset + (r.start - c.at)
+                c.at = .zero
+            } else {
+                c.at = c.at - r.start
+            }
+            return c.duration > .zero ? c : nil
+        }
+    }
+
+    static func changingVolume(_ music: [MusicClip], by delta: Float) -> [MusicClip] {
+        music.map { var c = $0; c.volume = max(0, min(1, (c.volume + delta) * 10).rounded() / 10); return c }
+    }
 }
 
 enum Loader {
@@ -203,7 +248,7 @@ enum Timeline {
         if !hasAudio, let audioTrack { comp.removeTrack(audioTrack) }
 
         // Match each clip's loudness to the first clip with sound.
-        var audioMix: AVMutableAudioMix?
+        var mixParams: [AVMutableAudioMixInputParameters] = []
         if hasAudio, let audioTrack {
             let reference = segs.first { !$0.muted && !$0.asset.tracks(withMediaType: .audio).isEmpty }
                 .flatMap { Loudness.shared.level(for: $0.asset) }
@@ -221,9 +266,7 @@ enum Timeline {
             if entries.contains(where: { abs($0.2 - 1) > 0.02 }), let tap = LevelTap.make(GainSchedule(entries)) {
                 let params = AVMutableAudioMixInputParameters(track: audioTrack)
                 params.audioTapProcessor = tap
-                let mix = AVMutableAudioMix()
-                mix.inputParameters = [params]
-                audioMix = mix
+                mixParams.append(params)
             }
         }
 
@@ -234,10 +277,22 @@ enum Timeline {
             guard let src = m.asset.tracks(withMediaType: .audio).first,
                   let track = comp.addMutableTrack(withMediaType: .audio,
                                                    preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
-            let length = min(src.timeRange.duration, total - m.at)
+            let length = min(src.timeRange.duration - m.offset, total - m.at)
             guard length > .zero else { comp.removeTrack(track); continue }
-            let range = CMTimeRange(start: src.timeRange.start, duration: length)
-            if (try? track.insertTimeRange(range, of: src, at: m.at)) == nil { comp.removeTrack(track) }
+            let range = CMTimeRange(start: src.timeRange.start + m.offset, duration: length)
+            if (try? track.insertTimeRange(range, of: src, at: m.at)) == nil {
+                comp.removeTrack(track)
+            } else if m.volume < 0.999 {
+                let params = AVMutableAudioMixInputParameters(track: track)
+                params.setVolume(m.volume, at: .zero)
+                mixParams.append(params)
+            }
+        }
+        var audioMix: AVMutableAudioMix?
+        if !mixParams.isEmpty {
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = mixParams
+            audioMix = mix
         }
 
         var videoComposition: AVMutableVideoComposition?

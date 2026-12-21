@@ -117,6 +117,8 @@ enum MainMenu {
             sep(),
             item("Match Volume", "toggleAutoLevel:"),
             item("Clip Sound Off", "toggleClipSound:"),
+            item("Music Louder", "musicLouder:"),
+            item("Music Quieter", "musicQuieter:"),
             item("Remove Music", "removeMusic:"),
         ])
         _ = submenu("View", [

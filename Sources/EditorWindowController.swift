@@ -606,7 +606,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         let d = Timeline.duration(clip)
         pendingSeek = at + d
         let markers = doc.markers.map { $0 > at ? $0 + d : $0 }
-        doc.apply(segs, markers: markers, actionName: name)
+        doc.apply(segs, markers: markers, music: MusicEdits.inserting(doc.music, d, at: at), actionName: name)
     }
 
     private func remove(_ r: CMTimeRange, name: String) {
@@ -616,7 +616,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         let markers = doc.markers
             .filter { !($0 >= r.start && $0 < r.end) }
             .map { $0 >= r.end ? $0 - r.duration : $0 }
-        doc.apply(Timeline.remove(doc.segments, r), markers: markers, actionName: name)
+        doc.apply(Timeline.remove(doc.segments, r), markers: markers,
+                  music: MusicEdits.removing(doc.music, r), actionName: name)
     }
 
     @objc(selectAll:) func selectEverything(_ sender: Any?) {
@@ -653,7 +654,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         setSelection(nil)
         pendingSeek = .zero
         let markers = doc.markers.filter { $0 >= r.start && $0 <= r.end }.map { $0 - r.start }
-        doc.apply(Timeline.extract(doc.segments, r), markers: markers, actionName: "Trim")
+        doc.apply(Timeline.extract(doc.segments, r), markers: markers,
+                  music: MusicEdits.trimming(doc.music, to: r), actionName: "Trim")
     }
 
     /// F: flip the clip under the playhead (or every clip the yellow range
@@ -674,6 +676,17 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         pendingSeek = now
         doc.apply(segs, actionName: mute ? "Remove Clip Sound" : "Restore Clip Sound")
         flash(mute ? "Clip sound off" : "Clip sound on")
+    }
+
+    @objc func musicLouder(_ sender: Any?) { changeMusicVolume(0.1) }
+    @objc func musicQuieter(_ sender: Any?) { changeMusicVolume(-0.1) }
+
+    private func changeMusicVolume(_ delta: Float) {
+        guard let doc = videoDocument, !doc.music.isEmpty else { return }
+        pendingSeek = now
+        let music = MusicEdits.changingVolume(doc.music, by: delta)
+        doc.setMusic(music, actionName: "Music Volume")
+        flash("Music \(Int(((music.first?.volume ?? 1) * 100).rounded()))%")
     }
 
     @objc func removeMusic(_ sender: Any?) {
@@ -1052,8 +1065,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         case #selector(toggleClipSound(_:)):
             item.state = clipUnderPlayheadMuted ? .on : .off
             return !segments.isEmpty
-        case #selector(removeMusic(_:)):
+        case #selector(removeMusic(_:)), #selector(musicQuieter(_:)):
             return !(videoDocument?.music.isEmpty ?? true)
+        case #selector(musicLouder(_:)):
+            return videoDocument?.music.contains { $0.volume < 0.999 } ?? false
         case #selector(openWithApp(_:)):
             return !segments.isEmpty
         case #selector(saveAudioOnly(_:)):
