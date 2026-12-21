@@ -16,10 +16,32 @@ struct FlatbedApp: App {
     /// For automated checks: launched with -demo, load Documents/demo.mp4
     /// twice and set up a selection and markers so the screen shows them.
     private func loadDemoIfAsked() {
-        guard ProcessInfo.processInfo.arguments.contains("-demo") else { return }
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let url = docs.appendingPathComponent("demo.mp4")
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        // Online simulators (Appetize) pass -demoURL <link to an mp4>.
+        if let link = UserDefaults.standard.string(forKey: "demoURL"), let remote = URL(string: link) {
+            editor.isImporting = true
+            URLSession.shared.downloadTask(with: remote) { tmp, _, _ in
+                if let tmp {
+                    try? FileManager.default.removeItem(at: url)
+                    try? FileManager.default.moveItem(at: tmp, to: url)
+                }
+                DispatchQueue.main.async {
+                    editor.isImporting = false
+                    runDemo(url, docs: docs)
+                }
+            }.resume()
+            return
+        }
+        guard ProcessInfo.processInfo.arguments.contains("-demo") else { return }
+        runDemo(url, docs: docs)
+    }
+
+    private func runDemo(_ url: URL, docs: URL) {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            editor.alert = "Demo video didn't download."
+            return
+        }
         editor.addFiles([url, url])
         func at(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: 600) }
         editor.seek(at(3)); editor.toggleMarker()
