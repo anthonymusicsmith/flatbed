@@ -60,6 +60,27 @@ struct FlatbedApp: App {
         let plain = AVPlayer(url: url)
         plain.isMuted = true
         plain.play()
+        // Same edit, played without the frame layout, and with a fresh item.
+        let built = Timeline.build(editor.segments)
+        let noLayout = AVPlayer(playerItem: AVPlayerItem(asset: built.composition))
+        noLayout.isMuted = true
+        noLayout.play()
+        let freshItem = AVPlayerItem(asset: built.composition)
+        freshItem.videoComposition = built.videoComposition
+        let fresh = AVPlayer(playerItem: freshItem)
+        fresh.isMuted = true
+        fresh.play()
+        final class Validator: NSObject, AVVideoCompositionValidationHandling {
+            var problems: [String] = []
+            func videoComposition(_ vc: AVVideoComposition, shouldContinueValidatingAfterFindingInvalidValueForKey key: String) -> Bool { problems.append("invalid \(key)"); return true }
+            func videoComposition(_ vc: AVVideoComposition, shouldContinueValidatingAfterFindingEmptyTimeRange timeRange: CMTimeRange) -> Bool { problems.append("empty \(timeRange.start.seconds)-\(timeRange.end.seconds)"); return true }
+            func videoComposition(_ vc: AVVideoComposition, shouldContinueValidatingAfterFindingInvalidTimeRangeIn instruction: AVVideoCompositionInstructionProtocol) -> Bool { problems.append("bad range \(instruction.timeRange.start.seconds)-\(instruction.timeRange.end.seconds)"); return true }
+            func videoComposition(_ vc: AVVideoComposition, shouldContinueValidatingAfterFindingInvalidTrackIDIn instruction: AVVideoCompositionInstructionProtocol, layerInstruction: AVVideoCompositionLayerInstruction, asset: AVAsset) -> Bool { problems.append("bad track \(layerInstruction.trackID)"); return true }
+        }
+        let validator = Validator()
+        let valid = built.videoComposition?.isValid(for: built.composition,
+                                                    timeRange: CMTimeRange(start: .zero, duration: built.composition.duration),
+                                                    validationDelegate: validator) ?? true
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
             let p = editor.player
             let item = p.currentItem
@@ -69,9 +90,13 @@ struct FlatbedApp: App {
                 "edited: itemStatus=\(item?.status.rawValue ?? -1) error=\(String(describing: item?.error)) log=\(item?.errorLog()?.events.map { "\($0.errorStatusCode) \($0.errorComment ?? "")" } ?? [])",
                 "edited: layerReady=\(layer?.isReadyForDisplay ?? false) videoRect=\(layer?.videoRect ?? .zero)",
                 "edited: hasVideoComposition=\(item?.videoComposition != nil) hasAudioMix=\(item?.audioMix != nil) tracks=\(item?.asset.tracks.map { "\($0.mediaType.rawValue)#\($0.trackID)" } ?? [])",
+                "noLayout: time=\(noLayout.currentTime().seconds) control=\(noLayout.timeControlStatus.rawValue)",
+                "fresh: time=\(fresh.currentTime().seconds) control=\(fresh.timeControlStatus.rawValue) error=\(String(describing: freshItem.error))",
+                "validation: valid=\(valid) problems=\(validator.problems) compDuration=\(built.composition.duration.seconds) instr=\(built.videoComposition?.instructions.map { "\($0.timeRange.start.seconds)-\($0.timeRange.end.seconds)" } ?? []) render=\(built.videoComposition?.renderSize ?? .zero) frame=\(built.videoComposition?.frameDuration.seconds ?? 0)",
                 "plain: time=\(plain.currentTime().seconds) rate=\(plain.rate) control=\(plain.timeControlStatus.rawValue) waiting=\(plain.reasonForWaitingToPlay?.rawValue ?? "-") status=\(plain.currentItem?.status.rawValue ?? -1)",
             ].joined(separator: "\n")
             plain.pause()
+            noLayout.pause(); fresh.pause()
             try? report.write(to: docs.appendingPathComponent("demo-report.txt"), atomically: true, encoding: .utf8)
         }
     }
