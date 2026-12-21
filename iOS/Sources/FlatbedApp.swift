@@ -34,6 +34,12 @@ struct FlatbedApp: App {
             return
         }
         guard ProcessInfo.processInfo.arguments.contains("-demo") else { return }
+        // Test builds for online simulators carry a demo video inside the app.
+        if !FileManager.default.fileExists(atPath: url.path),
+           let bundled = Bundle.main.url(forResource: "demo", withExtension: "mp4") {
+            runDemo(bundled, docs: docs)
+            return
+        }
         runDemo(url, docs: docs)
     }
 
