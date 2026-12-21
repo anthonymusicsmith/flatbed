@@ -54,17 +54,24 @@ struct FlatbedApp: App {
         editor.seek(at(14)); editor.toggleMarker()
         editor.setRange(at(5), at(12))
         editor.seek(at(7))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-            let item = editor.player.currentItem
+        // Diagnostics for automated checks: does the edited video play, and
+        // does the same file play on its own?
+        editor.player.play()
+        let plain = AVPlayer(url: url)
+        plain.isMuted = true
+        plain.play()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            let p = editor.player
+            let item = p.currentItem
             let layer = PlayerLayerView.lastLayer
             let report = [
-                "itemStatus=\(item?.status.rawValue ?? -1)",
-                "error=\(String(describing: item?.error))",
-                "presentationSize=\(item?.presentationSize ?? .zero)",
-                "layerReady=\(layer?.isReadyForDisplay ?? false)",
-                "layerBounds=\(layer?.bounds ?? .zero)",
-                "videoRect=\(layer?.videoRect ?? .zero)",
+                "edited: time=\(p.currentTime().seconds) rate=\(p.rate) control=\(p.timeControlStatus.rawValue) waiting=\(p.reasonForWaitingToPlay?.rawValue ?? "-")",
+                "edited: itemStatus=\(item?.status.rawValue ?? -1) error=\(String(describing: item?.error)) log=\(item?.errorLog()?.events.map { "\($0.errorStatusCode) \($0.errorComment ?? "")" } ?? [])",
+                "edited: layerReady=\(layer?.isReadyForDisplay ?? false) videoRect=\(layer?.videoRect ?? .zero)",
+                "edited: hasVideoComposition=\(item?.videoComposition != nil) hasAudioMix=\(item?.audioMix != nil) tracks=\(item?.asset.tracks.map { "\($0.mediaType.rawValue)#\($0.trackID)" } ?? [])",
+                "plain: time=\(plain.currentTime().seconds) rate=\(plain.rate) control=\(plain.timeControlStatus.rawValue) waiting=\(plain.reasonForWaitingToPlay?.rawValue ?? "-") status=\(plain.currentItem?.status.rawValue ?? -1)",
             ].joined(separator: "\n")
+            plain.pause()
             try? report.write(to: docs.appendingPathComponent("demo-report.txt"), atomically: true, encoding: .utf8)
         }
     }
