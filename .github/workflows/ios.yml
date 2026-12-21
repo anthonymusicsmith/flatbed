@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   ios:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Generate Xcode project
@@ -21,6 +21,7 @@ jobs:
           set -o pipefail
           xcodebuild -project FlatbedMobile.xcodeproj -target Flatbed \
             -sdk iphonesimulator -configuration Debug SYMROOT="$PWD/build/ios" \
+            ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build-ios.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
           test -d build/ios/Debug-iphonesimulator/Flatbed.app
       - name: Show errors
