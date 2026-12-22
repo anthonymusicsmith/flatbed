@@ -66,6 +66,8 @@ struct EditorView: View {
                     }
                 }
             }
+            .photosPicker(isPresented: $editor.showingPicker, selection: $picks,
+                          selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared())
             .onChange(of: picks) { newPicks in importPicks(newPicks) }
             .fileImporter(isPresented: $importingMusic, allowedContentTypes: [.audio]) { result in
                 importMusic(result)
@@ -289,6 +291,7 @@ struct PreviewArea: View {
                 }
             }
             .contentShape(Rectangle())
+            .grabPointer(editor.croppableClip != nil && !editor.isPlaying)
             .gesture(
                 DragGesture(minimumDistance: 8)
                     .onChanged { v in
@@ -447,6 +450,7 @@ struct TimelineStrip: View {
     @State private var zoomBase: CGFloat = 1
     @State private var frozenStart: Double?
     @State private var dragStartPlayhead: Double = 0
+    @State private var rangeAnchor: CMTime?
 
     private let handleGrab: CGFloat = 24
     private let snapDistance: CGFloat = 10
@@ -543,7 +547,9 @@ struct TimelineStrip: View {
                         RoundedRectangle(cornerRadius: 3).fill(Color.yellow)
                             .frame(width: 10, height: trackH + 8)
                             .overlay(Capsule().fill(Color.black.opacity(0.45)).frame(width: 2, height: 14))
-                            .offset(x: hx, y: 2)
+                            .frame(width: 22).contentShape(Rectangle())
+                            .resizePointer()
+                            .offset(x: hx - 6, y: 2)
                     }
                 }
 
@@ -587,8 +593,12 @@ struct TimelineStrip: View {
                         let d1 = abs(v.startLocation.x - x(r.end, w))
                         if min(d0, d1) <= handleGrab { dragEdge = d0 <= d1 }
                     }
-                    // Hold the zoomed view still while a handle is dragged.
-                    if zoomed, dragEdge != nil { frozenStart = window().start }
+                    // ⌥-drag (hardware keyboard) draws a new In/Out box, as on the Mac.
+                    if dragEdge == nil, Editor.optionHeld {
+                        rangeAnchor = snapped(time(v.startLocation.x, w), w)
+                    }
+                    // Hold the zoomed view still while a handle or box is dragged.
+                    if zoomed, dragEdge != nil || rangeAnchor != nil { frozenStart = window().start }
                 }
                 let minLength = CMTime(value: 1, timescale: 30)
                 if let isStart = dragEdge, let r = editor.selection {
@@ -602,6 +612,11 @@ struct TimelineStrip: View {
                         editor.setRange(r.start, e)
                         editor.seek(e)
                     }
+                } else if let a = rangeAnchor {
+                    let t = snapped(time(v.location.x, w), w)
+                    let lo = min(a, t), hi = max(a, t)
+                    if hi - lo >= minLength { editor.setRange(lo, hi) } else { editor.clearSelection() }
+                    editor.seek(t)
                 } else if zoomed {
                     // Slide the timeline under the centred playhead.
                     let dur = editor.total.seconds / Double(zoom)
@@ -613,6 +628,7 @@ struct TimelineStrip: View {
             }.onEnded { _ in
                 dragging = false
                 dragEdge = nil
+                rangeAnchor = nil
                 frozenStart = nil
             })
             .simultaneousGesture(MagnificationGesture()
@@ -632,5 +648,17 @@ struct TimelineStrip: View {
                                  duration: editor.total.seconds, width: w * zoomBase, height: trackH)
             }
         }
+    }
+}
+
+extension View {
+    /// Trackpad pointer: left-right arrows over the yellow edges.
+    @ViewBuilder func resizePointer() -> some View {
+        if #available(iOS 18.0, *) { self.pointerStyle(.columnResize) } else { self }
+    }
+
+    /// Trackpad pointer: an open hand over a picture that can be reframed.
+    @ViewBuilder func grabPointer(_ on: Bool) -> some View {
+        if #available(iOS 18.0, *), on { self.pointerStyle(.grabIdle) } else { self }
     }
 }

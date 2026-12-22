@@ -18,8 +18,9 @@ final class Editor: ObservableObject {
     @Published private(set) var segments: [Segment] = []
     @Published private(set) var markers: [CMTime] = []
     @Published private(set) var music: [MusicClip] = []
-    @Published private(set) var playhead: CMTime = .zero
-    @Published private(set) var isPlaying = false
+    @Published var playhead: CMTime = .zero
+    @Published var isPlaying = false
+    @Published var showingPicker = false
     @Published private(set) var buildID = UUID()
     @Published var inPoint: CMTime?
     @Published var outPoint: CMTime?

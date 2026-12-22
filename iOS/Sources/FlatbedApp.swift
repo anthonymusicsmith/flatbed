@@ -11,6 +11,7 @@ struct FlatbedApp: App {
                 .environmentObject(editor)
                 .onAppear(perform: loadDemoIfAsked)
         }
+        .commands { EditorCommands(editor: editor) }
     }
 
     /// For automated checks: launched with -demo, load Documents/demo.mp4
