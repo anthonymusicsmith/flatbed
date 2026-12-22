@@ -86,7 +86,7 @@ jobs:
         run: |
           if [ -z "$APPETIZE_TOKEN" ]; then echo "No APPETIZE_TOKEN secret yet; skipping."; exit 0; fi
           # Test copy only: include a demo video so -demo works on Appetize.
-          cp Tests/Fixtures/demo.mp4 build/ios/Debug-iphonesimulator/Flatbed.app/demo.mp4
+          git show "$GITHUB_SHA:Tests/Fixtures/demo.mp4" > build/ios/Debug-iphonesimulator/Flatbed.app/demo.mp4
           cd build/ios/Debug-iphonesimulator && zip -qry /tmp/Flatbed-sim.zip Flatbed.app && cd -
           # The app's public key is kept on the appetize branch so every build updates the same link.
           KEY=""
