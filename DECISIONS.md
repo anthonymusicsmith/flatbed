@@ -28,3 +28,6 @@ One line each, newest at the bottom.
 - iPad keyboard: same keys as the Mac via SwiftUI `.commands` (also gives the iPadOS menu bar and ⌘-hold list). ⌘V pastes the newest tray clip (the iPad's clipboard equivalent). ⌘O opens the Photos picker; ⌘S saves to Photos. Left out: Set In/Out Times (⌥⌘I) and Extract to New Window (⌘E) — the iPad app has no such screens yet.
 - iPad trackpad: ⌥-drag on the strip draws a new In/Out box (⌥ read via GameController's GCKeyboard, since SwiftUI drags carry no modifier keys). (Mac-style pointer shapes aren't available on iPad; the system round pointer is used.)
 - Focus is mobile: iPhone/iPad and Android (user's call, 22 Dec 2026). Windows is parked. Android starts with a small copy/paste/save prototype, because smooth preview of edited clips is the main technical risk.
+- Android prototype: Kotlin + Compose + Media3, min Android 10 (saves to the gallery with no permission prompt). Preview is an ExoPlayer playlist of clipped files; saving uses Transformer. Same one-timeline-plus-tray design as the iPhone.
+- Android is tested on a virtual phone in GitHub Actions, since there's no real device. It proves edits, playback and saving work, but not real-phone smoothness.
+- Android-only and docs-only pushes no longer rebuild the Mac and iPhone apps.

@@ -2,3 +2,6 @@ build/
 .DS_Store
 FlatbedMobile.xcodeproj/
 iOS/Info.plist
+Android/.gradle/
+Android/**/build/
+Android/local.properties

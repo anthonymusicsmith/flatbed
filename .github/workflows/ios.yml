@@ -2,6 +2,7 @@ name: Build Flatbed for iPhone
 
 on:
   push:
+    paths-ignore: ["Android/**", ".github/workflows/android.yml", ".github/android-test.sh", "*.md"]
   workflow_dispatch:
 
 permissions:
