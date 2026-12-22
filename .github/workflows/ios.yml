@@ -28,6 +28,7 @@ jobs:
             -sdk iphonesimulator -configuration Debug SYMROOT="$PWD/build/ios" \
             ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build-ios.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build-ios.log
           test -d build/ios/Debug-iphonesimulator/Flatbed.app
       - name: Show errors
         if: failure()
@@ -39,6 +40,7 @@ jobs:
             -sdk iphoneos -configuration Release SYMROOT="$PWD/build/ios" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build 2>&1 | tee build-ipa.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build-ipa.log
           test -d build/ios/Release-iphoneos/Flatbed.app
           mkdir -p /tmp/ipa/Payload
           cp -R build/ios/Release-iphoneos/Flatbed.app /tmp/ipa/Payload/

@@ -291,7 +291,6 @@ struct PreviewArea: View {
                 }
             }
             .contentShape(Rectangle())
-            .grabPointer(editor.croppableClip != nil && !editor.isPlaying)
             .gesture(
                 DragGesture(minimumDistance: 8)
                     .onChanged { v in
@@ -548,7 +547,6 @@ struct TimelineStrip: View {
                             .frame(width: 10, height: trackH + 8)
                             .overlay(Capsule().fill(Color.black.opacity(0.45)).frame(width: 2, height: 14))
                             .frame(width: 22).contentShape(Rectangle())
-                            .resizePointer()
                             .offset(x: hx - 6, y: 2)
                     }
                 }
@@ -651,14 +649,3 @@ struct TimelineStrip: View {
     }
 }
 
-extension View {
-    /// Trackpad pointer: left-right arrows over the yellow edges.
-    @ViewBuilder func resizePointer() -> some View {
-        if #available(iOS 18.0, *) { self.pointerStyle(.columnResize) } else { self }
-    }
-
-    /// Trackpad pointer: an open hand over a picture that can be reframed.
-    @ViewBuilder func grabPointer(_ on: Bool) -> some View {
-        if #available(iOS 18.0, *), on { self.pointerStyle(.grabIdle) } else { self }
-    }
-}
