@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs inside the emulator step: install, run the edit test, collect the report.
 set -e
+adb shell settings put global hide_error_dialogs 1
 cd Android/app/build/outputs/apk
 adb install -r debug/app-debug.apk
 adb install -r androidTest/debug/app-debug-androidTest.apk
