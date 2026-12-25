@@ -111,6 +111,7 @@ struct EditorView: View {
             .disabled(editor.isEmpty)
             Text("\(Editor.format(editor.playhead)) / \(Editor.format(editor.total))")
                 .accessibilityLabel("\(Editor.spoken(editor.playhead)) of \(Editor.spoken(editor.total))")
+                .layoutPriority(1)      // the times must never be cut off
             Spacer(minLength: 4)
             if let r = editor.selection {
                 // Outlined in the box's yellow; the text itself stays easy to read.
@@ -143,7 +144,7 @@ struct EditorView: View {
         .font(.footnote.monospacedDigit())
         .lineLimit(1)
         .minimumScaleFactor(0.7)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .tint(.primary)
     }
 
