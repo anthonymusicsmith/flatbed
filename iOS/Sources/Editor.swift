@@ -11,6 +11,13 @@ struct TrayClip: Identifiable {
     var duration: CMTime { Timeline.duration(segments) }
 }
 
+/// Something that went wrong: a short title, and details only if they help.
+struct Notice {
+    var title: String
+    var message: String?
+    var offersSettings = false
+}
+
 /// The iPhone/iPad editor. Same engine as the Mac app (Timeline.swift and
 /// AudioLevel.swift): the video is a list of pieces of source files, so
 /// editing is instant and nothing is re-encoded until you save to Photos.
@@ -27,7 +34,11 @@ final class Editor: ObservableObject {
     @Published var tray: [TrayClip] = []
     @Published private(set) var saveProgress: Double?
     @Published var isImporting = false
-    @Published var alert: String?
+    @Published var alert: Notice?
+    /// How far the timeline strip is zoomed in (1 = the whole video), and the
+    /// last settled value, which is what its frames are loaded for.
+    @Published var zoom: CGFloat = 1
+    @Published var settledZoom: CGFloat = 1
     @Published var toast: String?
     @Published var looping = false {
         didSet {
@@ -64,6 +75,8 @@ final class Editor: ObservableObject {
     }
 
     init() {
+        // Play sound even when the phone is on silent, like other video apps.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30),
                                                       queue: .main) { [weak self] t in
             guard let self else { return }
@@ -172,7 +185,7 @@ final class Editor: ObservableObject {
     func addFiles(_ urls: [URL]) {
         let segs = urls.compactMap(Loader.wholeFile)
         guard !segs.isEmpty else {
-            alert = "Flatbed couldn't open those videos."
+            alert = Notice(title: "Couldn't Open Those Videos")
             return
         }
         insert(segs)
@@ -329,6 +342,17 @@ final class Editor: ObservableObject {
         seek(markers[i])
     }
 
+    /// Zoom buttons and ⌘+ / ⌘-, for anyone who can't or doesn't want to pinch.
+    func zoom(by factor: CGFloat) {
+        let z = max(1, min(Self.maxZoom, zoom * factor))
+        zoom = z < 1.05 ? 1 : z
+        settledZoom = zoom
+    }
+
+    static let maxZoom: CGFloat = 60
+
+    var canRecenter: Bool { croppableClip.map { segments[$0].cropOffset != .zero } ?? false }
+
     /// Points a dragged edge or playhead snaps to.
     var snapPoints: [CMTime] { markers + Timeline.boundaries(segments) }
 
@@ -337,11 +361,11 @@ final class Editor: ObservableObject {
     func addMusic(_ url: URL) {
         let asset = Loader.asset(url)
         guard !asset.tracks(withMediaType: .audio).isEmpty else {
-            alert = "That file has no sound Flatbed can use."
+            alert = Notice(title: "Couldn't Add Music", message: "That file has no sound Flatbed can use.")
             return
         }
         guard !isEmpty else {
-            alert = "Add a video first, then add music under it."
+            flash("Add a video first")
             return
         }
         apply(segments, music: music + [MusicClip(asset: asset, at: min(playhead, total))], seekTo: playhead)
@@ -460,6 +484,7 @@ final class Editor: ObservableObject {
     /// A short message over the video that fades by itself.
     func flash(_ message: String) {
         toast = message
+        UIAccessibility.post(notification: .announcement, argument: message)
         toastWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.toast = nil }
         toastWork = work
@@ -493,7 +518,7 @@ final class Editor: ObservableObject {
             }) { ok, error in
                 DispatchQueue.main.async {
                     if ok { self.flash("Frame saved to Photos") }
-                    else { self.alert = "Couldn't save the frame. \(error?.localizedDescription ?? "")" }
+                    else { self.alert = Notice(title: "Couldn't Save the Frame", message: error?.localizedDescription) }
                 }
             }
         }
@@ -505,7 +530,9 @@ final class Editor: ObservableObject {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             DispatchQueue.main.async {
                 guard status == .authorized || status == .limited else {
-                    self.alert = "Flatbed needs permission to add to Photos. You can turn it on in Settings › Privacy & Security › Photos."
+                    self.alert = Notice(title: "Flatbed Can't Add to Photos",
+                                        message: "Allow access to Photos in Settings to save your videos.",
+                                        offersSettings: true)
                     return
                 }
                 then()
@@ -533,7 +560,7 @@ final class Editor: ObservableObject {
         guard let session = AVAssetExportSession(asset: built.composition,
                                                  presetName: AVAssetExportPresetHighestQuality) else {
             saveProgress = nil
-            alert = "This video couldn't be prepared for saving."
+            alert = Notice(title: "Couldn't Save the Video")
             return
         }
         let url = FileManager.default.temporaryDirectory
@@ -551,7 +578,7 @@ final class Editor: ObservableObject {
                 timer.invalidate()
                 guard session.status == .completed else {
                     self.saveProgress = nil
-                    self.alert = "Saving didn't finish. \(session.error?.localizedDescription ?? "")"
+                    self.alert = Notice(title: "Couldn't Save the Video", message: session.error?.localizedDescription)
                     return
                 }
                 PHPhotoLibrary.shared().performChanges({
@@ -562,11 +589,19 @@ final class Editor: ObservableObject {
                     DispatchQueue.main.async {
                         self.saveProgress = nil
                         if ok { self.flash("Saved to Photos") }
-                        else { self.alert = "Couldn't save to Photos. \(error?.localizedDescription ?? "")" }
+                        else { self.alert = Notice(title: "Couldn't Save to Photos", message: error?.localizedDescription) }
                     }
                 }
             }
         }
+    }
+
+    /// A time as VoiceOver should say it.
+    static func spoken(_ t: CMTime) -> String {
+        let secs = t.isNumeric ? max(0, t.seconds) : 0
+        let m = Int(secs) / 60
+        let s = String(format: "%.1f seconds", secs - Double(m * 60))
+        return m == 0 ? s : "\(m) minute\(m == 1 ? "" : "s"), \(s)"
     }
 
     static func format(_ t: CMTime) -> String {

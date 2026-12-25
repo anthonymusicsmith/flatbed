@@ -31,3 +31,9 @@ One line each, newest at the bottom.
 - Android prototype: Kotlin + Compose + Media3, min Android 10 (saves to the gallery with no permission prompt). Preview is an ExoPlayer playlist of clipped files; saving uses Transformer. Same one-timeline-plus-tray design as the iPhone.
 - Android is tested on a virtual phone in GitHub Actions, since there's no real device. It proves edits, playback and saving work, but not real-phone smoothness.
 - Android-only and docs-only pushes no longer rebuild the Mac and iPhone apps.
+- Aligned with Apple's Human Interface Guidelines (read 25 Dec 2026): 
+  - iPhone/iPad: no app name as screen title; Save stands apart as the one prominent button; plain (untinted) editing icons; 44 pt targets; no text under 11 pt; no yellow text on white; alerts have a short title plus details, and the Photos one opens Settings; the empty screen has an Add Videos button; zoom also has buttons and ⌘+/⌘−; VoiceOver can read and move the timeline.
+  - Sound plays with the phone on silent (audio category "playback"), because people start playback on purpose.
+  - Both menu bars use the same order: File, Edit, View, Mark, Clip, Playback, Window, Help. Every keyboard shortcut is unchanged.
+  - Mac: single-key shortcuts show at the right of the menu instead of in brackets. They're set only while a menu is open, so they can't steal typing in text boxes.
+  - Left alone on purpose: ⌘E and ⌘T keep Flatbed's meaning (Apple allows this when the standard action doesn't apply); no Mac toolbar, to keep the window lightweight; Save As stays rather than Duplicate.

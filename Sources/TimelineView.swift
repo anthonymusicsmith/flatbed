@@ -28,7 +28,7 @@ final class TimelineView: NSView {
     var onSelectClip: ((CMTime) -> Void)?
 
     private let inset: CGFloat = 12
-    private let edgeGrab: CGFloat = 8
+    private let edgeGrab: CGFloat = 10
     private let snapDistance: CGFloat = 8
 
     /// Pulls a time onto a nearby marker or clip join (within a few pixels).
@@ -245,7 +245,7 @@ final class TimelineView: NSView {
 
         // Markers: a blue line with its number in a little tab.
         let numberAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 9, weight: .bold),
+            .font: NSFont.systemFont(ofSize: 10, weight: .bold),
             .foregroundColor: NSColor.white,
         ]
         for (i, m) in markers.enumerated() where m <= duration {
@@ -276,6 +276,28 @@ final class TimelineView: NSView {
         let s = max(r.width / image.width, r.height / image.height)
         let w = image.width * s, h = image.height * s
         return CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h)
+    }
+
+    // MARK: - VoiceOver: a slider that moves one second at a time
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .slider }
+    override func accessibilityLabel() -> String? { "Timeline" }
+
+    override func accessibilityValue() -> Any? {
+        func say(_ t: CMTime) -> String { String(format: "%.1f seconds", t.isNumeric ? t.seconds : 0) }
+        var v = "\(say(playhead)) of \(say(duration))"
+        if let s = selection { v += ", selected from \(say(s.start)) to \(say(s.end))" }
+        return v
+    }
+
+    override func accessibilityPerformIncrement() -> Bool { nudge(1) }
+    override func accessibilityPerformDecrement() -> Bool { nudge(-1) }
+
+    private func nudge(_ seconds: Double) -> Bool {
+        guard hasLength else { return false }
+        onSeek?(max(.zero, min(duration, playhead + CMTime(seconds: seconds, preferredTimescale: 600))))
+        return true
     }
 
     // MARK: - Mouse

@@ -20,6 +20,15 @@ jobs:
           echo "Using $XC"; sudo xcode-select -s "$XC"; xcodebuild -version
       - name: Build universal app
         run: ./build.sh
+      - name: Open the app with a video and check it stays up
+        run: |
+          mkdir -p /tmp/shots && cp Tests/Fixtures/demo.mp4 /tmp/demo.mp4
+          build/Flatbed.app/Contents/MacOS/Flatbed /tmp/demo.mp4 > /tmp/app.log 2>&1 &
+          PID=$!; sleep 15
+          screencapture -x /tmp/shots/mac-window.png || true
+          osascript -e 'tell application "System Events" to tell process "Flatbed" to get name of menu bar items of menu bar 1' || true
+          kill -0 $PID || { echo "Flatbed quit by itself"; cat /tmp/app.log; exit 1; }
+          kill $PID
       - name: Render the timeline with a test video
         run: |
           xcrun -sdk macosx swiftc -module-name Flatbed Sources/Timeline.swift Sources/AudioLevel.swift Sources/TimelineView.swift Tests/RenderTimeline/main.swift -o /tmp/render-timeline
@@ -39,6 +48,13 @@ jobs:
           cp -R build/Flatbed.app build/dmg/
           ln -s /Applications build/dmg/Applications
           hdiutil create -volname Flatbed -srcfolder build/dmg -ov -format UDZO build/Flatbed.dmg
+      - name: Save pictures from development builds
+        if: github.ref != 'refs/heads/main'
+        run: |
+          cd /tmp/shots && git init -q -b screenshots-mac-dev
+          git config user.name "Flatbed CI"; git config user.email "ci@users.noreply.github.com"
+          git add . && git commit -qm "Mac pictures for $GITHUB_SHA"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" screenshots-mac-dev
       - name: Save builds to the downloads branch
         if: github.ref == 'refs/heads/main'
         run: |

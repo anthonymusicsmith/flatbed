@@ -46,7 +46,7 @@ struct FlatbedApp: App {
 
     private func runDemo(_ url: URL, docs: URL) {
         guard FileManager.default.fileExists(atPath: url.path) else {
-            editor.alert = "Demo video didn't download."
+            editor.alert = Notice(title: "Demo Video Didn't Download")
             return
         }
         editor.addFiles([url, url])

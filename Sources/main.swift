@@ -2,7 +2,53 @@ import AppKit
 import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    @objc func openHelp(_ sender: Any?) {
+        NSWorkspace.shared.open(URL(string: "https://github.com/anthonymusicsmith/flatbed#readme")!)
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+/// Shows single-key shortcuts (Space, I, O…) in the menus the standard way,
+/// at the right edge. They're only set while a menu is open: the window handles
+/// the keys itself, and a permanent menu shortcut would steal typing in text boxes.
+final class PlainKeys: NSObject, NSMenuDelegate {
+    static let shared = PlainKeys()
+    var keys: [NSMenuItem: String] = [:]
+
+    func menuWillOpen(_ menu: NSMenu) {
+        for item in menu.items { if let k = keys[item] { item.keyEquivalent = k } }
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        for item in menu.items where keys[item] != nil { item.keyEquivalent = "" }
+    }
+}
+
+/// File → Open Recent.
+final class RecentMenu: NSObject, NSMenuDelegate {
+    static let shared = RecentMenu()
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        for url in NSDocumentController.shared.recentDocumentURLs {
+            let name = FileManager.default.displayName(atPath: url.path)
+            let item = NSMenuItem(title: name, action: #selector(open(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = url
+            menu.addItem(item)
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(NSMenuItem(title: "Clear Menu",
+                                action: #selector(NSDocumentController.clearRecentDocuments(_:)), keyEquivalent: ""))
+    }
+
+    @objc private func open(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
+            if let error { NSApp.presentError(error) }
+        }
+    }
 }
 
 /// Fills File → Open With each time it opens, with every app that can open
@@ -58,17 +104,28 @@ enum MainMenu {
             i.keyEquivalentModifierMask = mods
             return i
         }
-        let sep = { NSMenuItem.separator() }
-        func openWith() -> NSMenuItem {
-            let top = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
-            let menu = NSMenu(title: "Open With")
-            menu.delegate = OpenWithMenu.shared
+        /// A command with a single-key shortcut.
+        func plain(_ title: String, _ action: String, _ key: String) -> NSMenuItem {
+            let i = item(title, action, "", [])
+            PlainKeys.shared.keys[i] = key
+            return i
+        }
+        func filled(_ title: String, by delegate: NSMenuDelegate) -> NSMenuItem {
+            let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: title)
+            menu.delegate = delegate
             top.submenu = menu
             return top
         }
+        let sep = { NSMenuItem.separator() }
+        let services = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
+        services.submenu = NSMenu(title: "Services")
+        NSApplication.shared.servicesMenu = services.submenu
 
         _ = submenu("Flatbed", [
             item("About Flatbed", "orderFrontStandardAboutPanel:"),
+            sep(),
+            services,
             sep(),
             item("Hide Flatbed", "hide:", "h"),
             item("Hide Others", "hideOtherApplications:", "h", [.command, .option]),
@@ -79,6 +136,7 @@ enum MainMenu {
         _ = submenu("File", [
             item("New", "newDocument:", "n"),
             item("Open…", "openDocument:", "o"),
+            filled("Open Recent", by: RecentMenu.shared),
             sep(),
             item("Close", "performClose:", "w"),
             item("Save", "saveDocument:", "s"),
@@ -89,31 +147,36 @@ enum MainMenu {
             item("Save Frame as PNG", "saveFrame:", "s", [.command, .option]),
             item("Save Audio Only (M4A)", "saveAudioOnly:"),
             sep(),
-            openWith(),
+            filled("Open With", by: OpenWithMenu.shared),
         ])
-        _ = submenu("Edit", [
+        let edit = submenu("Edit", [
             item("Undo", "undo:", "z"),
             item("Redo", "redo:", "z", [.command, .shift]),
             sep(),
             item("Cut", "cut:", "x"),
             item("Copy", "copy:", "c"),
             item("Paste", "paste:", "v"),
-            item("Copy Frame", "copyFrame:", "c", [.command, .shift]),
-            item("Delete  (⌫)", "deleteSelection:"),
+            plain("Delete", "deleteSelection:", "\u{8}"),
             item("Select All", "selectAll:", "a"),
             sep(),
-            item("Mark In  (I)", "markIn:"),
-            item("Mark Out  (O)", "markOut:"),
-            item("Clear Selection  (Esc)", "clearSelection:"),
-            item("Set In / Out Times…", "setExactTimes:", "i", [.command, .option]),
+            item("Copy Frame", "copyFrame:", "c", [.command, .shift]),
             item("Trim to Selection", "trimToSelection:", "t"),
-            sep(),
-            item("Add / Remove Marker  (M)", "toggleMarker:"),
-            item("Previous Marker or Join  (↑)", "jumpToPrevious:"),
-            item("Next Marker or Join  (↓)", "jumpToNext:"),
         ])
-        _ = submenu("Clip", [
-            item("Fill Frame  (F)", "toggleFill:"),
+        _ = submenu("View", [
+            item("Enter Full Screen", "toggleFullScreen:", "f", [.command, .control]),
+        ])
+        let mark = submenu("Mark", [
+            plain("Mark In", "markIn:", "i"),
+            plain("Mark Out", "markOut:", "o"),
+            item("Set In / Out Times…", "setExactTimes:", "i", [.command, .option]),
+            plain("Clear Selection", "clearSelection:", "\u{1b}"),
+            sep(),
+            plain("Add / Remove Marker", "toggleMarker:", "m"),
+            plain("Previous Marker or Join", "jumpToPrevious:", "\u{F700}"),
+            plain("Next Marker or Join", "jumpToNext:", "\u{F701}"),
+        ])
+        let clip = submenu("Clip", [
+            plain("Fill Frame", "toggleFill:", "f"),
             sep(),
             item("Match Volume", "toggleAutoLevel:"),
             item("Clip Sound Off", "toggleClipSound:"),
@@ -121,19 +184,19 @@ enum MainMenu {
             item("Music Quieter", "musicQuieter:"),
             item("Remove Music", "removeMusic:"),
         ])
-        _ = submenu("View", [
-            item("Play / Pause  (Space)", "togglePlay:"),
+        let playback = submenu("Playback", [
+            plain("Play / Pause", "togglePlay:", " "),
             item("Loop Playback", "toggleLoop:", "l"),
-            item("Reverse / Faster  (J)", nil),
-            item("Stop  (K)", nil),
-            item("Forward / Faster  (L)", nil),
+            sep(),
+            plain("Reverse / Faster", "shuttleBack:", "j"),
+            plain("Stop", "stopPlayback:", "k"),
+            plain("Forward / Faster", "shuttleForward:", "l"),
             sep(),
             item("Volume Up", "volumeUp:", "\u{F700}"),
             item("Volume Down", "volumeDown:", "\u{F701}"),
             item("Mute", "toggleMute:", "\u{F701}", [.command, .option]),
-            sep(),
-            item("Enter Full Screen", "toggleFullScreen:", "f", [.command, .control]),
         ])
+        for menu in [edit, mark, clip, playback] { menu.delegate = PlainKeys.shared }
         let windowMenu = submenu("Window", [
             item("Minimize", "performMiniaturize:", "m"),
             item("Zoom", "performZoom:"),
@@ -141,6 +204,9 @@ enum MainMenu {
             item("Bring All to Front", "arrangeInFront:"),
         ])
         NSApplication.shared.windowsMenu = windowMenu
+        NSApplication.shared.helpMenu = submenu("Help", [
+            item("Flatbed Help", "openHelp:", "?"),
+        ])
         return main
     }
 }

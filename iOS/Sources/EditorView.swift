@@ -25,6 +25,7 @@ struct EditorView: View {
     @EnvironmentObject var editor: Editor
     @State private var picks: [PhotosPickerItem] = []
     @State private var importingMusic = false
+    @Environment(\.verticalSizeClass) private var heightClass
 
     var body: some View {
         NavigationStack {
@@ -34,11 +35,11 @@ struct EditorView: View {
                 TimelineStrip()
                     .frame(height: 64)
                 editBar
-                trayRow
+                // Lying sideways there's little height, so an empty tray gives way to the video.
+                if heightClass != .compact || !editor.tray.isEmpty { trayRow }
             }
             .padding(.horizontal)
             .padding(.bottom, 8)
-            .navigationTitle("Flatbed")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -56,12 +57,17 @@ struct EditorView: View {
                         Label("Redo", systemImage: "arrow.uturn.forward")
                     }
                     .disabled(!editor.canRedo)
+                }
+                // Saving is the one main action, so it stands apart from the rest.
+                if #available(iOS 26.0, *) { ToolbarSpacer(.fixed, placement: .navigationBarTrailing) }
+                ToolbarItem(placement: .navigationBarTrailing) {
                     if let p = editor.saveProgress {
-                        ProgressView(value: p).frame(width: 44)
+                        ProgressView(value: p).frame(width: 44).accessibilityLabel("Saving")
                     } else {
                         Button { editor.saveToPhotos() } label: {
                             Label("Save to Photos", systemImage: "square.and.arrow.down")
                         }
+                        .buttonStyle(.borderedProminent)
                         .disabled(editor.isEmpty)
                     }
                 }
@@ -72,11 +78,20 @@ struct EditorView: View {
             .fileImporter(isPresented: $importingMusic, allowedContentTypes: [.audio]) { result in
                 importMusic(result)
             }
-            .alert(editor.alert ?? "", isPresented: Binding(
+            .alert(editor.alert?.title ?? "", isPresented: Binding(
                 get: { editor.alert != nil },
                 set: { if !$0 { editor.alert = nil } }
-            )) {
-                Button("OK", role: .cancel) {}
+            ), presenting: editor.alert) { notice in
+                if notice.offersSettings {
+                    Button("Open Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } else {
+                    Button("OK", role: .cancel) {}
+                }
+            } message: { notice in
+                if let message = notice.message { Text(message) }
             }
         }
     }
@@ -84,20 +99,25 @@ struct EditorView: View {
     // MARK: - Pieces
 
     private var timeRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 4) {
             Button { editor.togglePlay() } label: {
                 Image(systemName: editor.isPlaying ? "pause.fill" : "play.fill")
                     .font(.title3)
-                    .frame(width: 32)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .hoverEffect()
+            .accessibilityLabel(editor.isPlaying ? "Pause" : "Play")
             .disabled(editor.isEmpty)
             Text("\(Editor.format(editor.playhead)) / \(Editor.format(editor.total))")
-                .font(.system(.footnote, design: .monospaced))
+                .accessibilityLabel("\(Editor.spoken(editor.playhead)) of \(Editor.spoken(editor.total))")
             Spacer(minLength: 4)
             if let r = editor.selection {
+                // Outlined in the box's yellow; the text itself stays easy to read.
                 Text(Editor.format(r.duration))
-                    .font(.system(.footnote, design: .monospaced))
-                    .foregroundColor(.yellow)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .overlay(Capsule().strokeBorder(Color.yellow, lineWidth: 2))
+                    .accessibilityLabel("Selection, \(Editor.spoken(r.duration))")
             }
             if !editor.markers.isEmpty {
                 Menu {
@@ -106,15 +126,25 @@ struct EditorView: View {
                     }
                 } label: {
                     Label("\(editor.markers.count)", systemImage: "bookmark.fill")
-                        .font(.footnote)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .hoverEffect()
+                .accessibilityLabel("Markers, \(editor.markers.count)")
             }
-            Button { editor.looping.toggle() } label: {
-                Image(systemName: "repeat")
-                    .foregroundColor(editor.looping ? .yellow : .accentColor)
+            // A toggle button shows "on" with a filled shape, not only a color.
+            Toggle(isOn: $editor.looping) {
+                Label("Loop", systemImage: "repeat").labelStyle(.iconOnly).frame(minHeight: 30)
             }
+            .toggleStyle(.button)
+            .hoverEffect()
             .disabled(editor.isEmpty)
         }
+        .font(.footnote.monospacedDigit())
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .tint(.primary)
     }
 
     private var editBar: some View {
@@ -133,7 +163,7 @@ struct EditorView: View {
                         Label("Select This Clip", systemImage: "rectangle.dashed")
                     }
                     Button { editor.selectAll() } label: { Label("Select All", systemImage: "rectangle.on.rectangle") }
-                    Button { editor.trim() } label: { Label("Trim to Selection", systemImage: "crop") }
+                    Button { editor.trim() } label: { Label("Trim to Selection", systemImage: "timeline.selection") }
                         .disabled(!hasSelection)
                     Button { editor.clearSelection() } label: { Label("Clear Selection", systemImage: "xmark") }
                         .disabled(!hasSelection)
@@ -144,6 +174,10 @@ struct EditorView: View {
                               systemImage: clip?.fill == false ? "arrow.up.left.and.arrow.down.right"
                                                                  : "arrow.down.right.and.arrow.up.left")
                     }
+                    Button { editor.recentreCrop() } label: {
+                        Label("Center Picture", systemImage: "dot.viewfinder")
+                    }
+                    .disabled(!editor.canRecenter)
                     Button { editor.toggleClipSound() } label: {
                         Label(clip?.muted == true ? "Clip Sound On" : "Clip Sound Off",
                               systemImage: clip?.muted == true ? "speaker.wave.2" : "speaker.slash")
@@ -160,23 +194,27 @@ struct EditorView: View {
                     Button { editor.changeMusicVolume(-0.1) } label: { Label("Music Quieter", systemImage: "speaker.minus") }
                         .disabled(editor.music.isEmpty)
                     Button(role: .destructive) { editor.removeMusic() } label: {
-                        Label("Remove Music", systemImage: "music.note.list")
+                        Label("Remove Music", systemImage: "trash")
                     }
                     .disabled(editor.music.isEmpty)
+                }
+                Section("Timeline") {
+                    Button { editor.zoom(by: 2) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
+                        .disabled(editor.zoom >= Editor.maxZoom)
+                    Button { editor.zoom(by: 0.5) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
+                        .disabled(editor.zoom <= 1)
                 }
                 Section("Frame") {
                     Button { editor.saveFrameToPhotos() } label: { Label("Save Frame to Photos", systemImage: "photo") }
                     Button { editor.copyFrame() } label: { Label("Copy Frame", systemImage: "doc.on.clipboard") }
                 }
             } label: {
-                VStack(spacing: 3) {
-                    Image(systemName: "ellipsis.circle").font(.system(size: 18))
-                    Text("More").font(.caption2)
-                }
-                .frame(maxWidth: .infinity, minHeight: 44)
+                ToolLabel(title: "More", icon: "ellipsis")
             }
+            .hoverEffect()
             .disabled(editor.isEmpty)
         }
+        .tint(.primary)
     }
 
     private var trayRow: some View {
@@ -223,7 +261,7 @@ struct EditorView: View {
             await MainActor.run {
                 editor.isImporting = false
                 if urls.isEmpty {
-                    editor.alert = "Flatbed couldn't load those videos."
+                    editor.alert = Notice(title: "Couldn't Load Those Videos")
                 } else {
                     editor.addFiles(urls)
                 }
@@ -242,7 +280,7 @@ struct EditorView: View {
             try FileManager.default.copyItem(at: url, to: dest)
             editor.addMusic(dest)
         } catch {
-            editor.alert = "Couldn't read that file. \(error.localizedDescription)"
+            editor.alert = Notice(title: "Couldn't Read That File", message: error.localizedDescription)
         }
     }
 }
@@ -259,16 +297,24 @@ struct PreviewArea: View {
             ZStack {
                 Color.black
                 if editor.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "film").font(.system(size: 40))
-                        Text("Tap + to add videos from Photos").font(.headline)
+                    VStack(spacing: 16) {
+                        Image(systemName: "film").font(.largeTitle).foregroundColor(.white.opacity(0.7))
+                            .accessibilityHidden(true)
+                        Button("Add Videos") { editor.showingPicker = true }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                            .disabled(editor.isImporting)
                     }
-                    .foregroundColor(.white.opacity(0.7))
                 } else {
                     PlayerLayerView(player: editor.player)
+                        .accessibilityElement()
+                        .accessibilityLabel("Video")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityHint(editor.isPlaying ? "Pauses" : "Plays")
+                        .accessibilityAction { editor.togglePlay() }
                 }
                 if editor.isImporting {
-                    ProgressView().tint(.white).scaleEffect(1.4)
+                    ProgressView().tint(.white).controlSize(.large).accessibilityLabel("Adding videos")
                 }
                 if editor.croppableClip != nil, !editor.isPlaying {
                     VStack {
@@ -352,13 +398,30 @@ struct ToolButton: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 18))
-                Text(title).font(.caption2)
-            }
-            .frame(maxWidth: .infinity, minHeight: 44)
+            ToolLabel(title: title, icon: icon)
         }
+        .hoverEffect()
         .disabled(!enabled)
+    }
+}
+
+/// Icon over name. Seven share a phone's width, so past a point the text stops
+/// growing and a long press shows it large instead, as in system tab bars.
+struct ToolLabel: View {
+    let title: String
+    let icon: String
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon).font(.body).frame(height: 24)
+            Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .contentShape(Rectangle())
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: icon) }
     }
 }
 
@@ -377,7 +440,8 @@ struct TrayChip: View {
             .frame(width: 96, height: 60)
             .clipped()
             Text(Editor.format(clip.duration))
-                .font(.system(size: 10, design: .monospaced))
+                .font(.caption2.monospacedDigit())
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 2)
                 .background(Color.black.opacity(0.6))
@@ -386,6 +450,9 @@ struct TrayChip: View {
                 .padding(4)
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Copied clip, \(Editor.spoken(clip.duration))")
+        .accessibilityHint("Pastes it at the playhead")
     }
 }
 
@@ -445,16 +512,14 @@ struct TimelineStrip: View {
     @State private var dragEdge: Bool?          // true = In handle, false = Out handle
     @State private var dragging = false
     @State private var pinching = false
-    @State private var zoom: CGFloat = 1
-    @State private var zoomBase: CGFloat = 1
     @State private var frozenStart: Double?
     @State private var dragStartPlayhead: Double = 0
     @State private var rangeAnchor: CMTime?
 
     private let handleGrab: CGFloat = 24
     private let snapDistance: CGFloat = 10
-    private let maxZoom: CGFloat = 60
 
+    private var zoom: CGFloat { editor.zoom }
     private var zoomed: Bool { zoom > 1.01 }
 
     /// The stretch of time the strip shows: everything, or (zoomed) a window
@@ -465,6 +530,14 @@ struct TimelineStrip: View {
         guard zoomed else { return (0, total) }
         let dur = total / Double(zoom)
         return (frozenStart ?? (editor.playhead.seconds - dur / 2), dur)
+    }
+
+    private var spokenValue: String {
+        var v = "\(Editor.spoken(editor.playhead)) of \(Editor.spoken(editor.total))"
+        if let r = editor.selection {
+            v += ". Selected from \(Editor.spoken(r.start)) to \(Editor.spoken(r.end))"
+        }
+        return v
     }
 
     private func x(_ t: CMTime, _ w: CGFloat) -> CGFloat {
@@ -556,7 +629,7 @@ struct TimelineStrip: View {
                     let mx = x(m, w)
                     Rectangle().fill(Color.blue).frame(width: 2, height: trackH).offset(x: mx - 1, y: 6)
                     Text("\(i + 1)")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 11, weight: .bold))
                         .foregroundColor(.white)
                         .padding(.horizontal, 3)
                         .background(Color.blue, in: RoundedRectangle(cornerRadius: 3))
@@ -569,7 +642,7 @@ struct TimelineStrip: View {
 
                 if zoomed {
                     Text(String(format: "%.0f×", zoom))
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
                         .padding(.horizontal, 5).padding(.vertical, 2)
                         .background(.ultraThinMaterial, in: Capsule())
                         .offset(x: w - 34, y: -2)
@@ -632,18 +705,22 @@ struct TimelineStrip: View {
             .simultaneousGesture(MagnificationGesture()
                 .onChanged { scale in
                     pinching = true
-                    zoom = max(1, min(maxZoom, zoomBase * scale))
+                    editor.zoom = max(1, min(Editor.maxZoom, editor.settledZoom * scale))
                 }
                 .onEnded { _ in
                     pinching = false
-                    if zoom < 1.05 { zoom = 1 }
-                    zoomBase = zoom
+                    editor.zoom(by: 1)      // settles, snapping to 1× when nearly there
                 })
             // Double-tap a clip to select all of it.
             .simultaneousGesture(TapGesture(count: 2).onEnded { editor.selectClip(at: editor.playhead) })
-            .task(id: "\(editor.buildID)-\(Int(w))-\(Int(zoomBase * 4))") {
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Timeline")
+            .accessibilityValue(spokenValue)
+            .accessibilityHint("Swipe up or down to move one second")
+            .accessibilityAdjustableAction { editor.step(back: $0 == .decrement, big: true) }
+            .task(id: "\(editor.buildID)-\(Int(w))-\(Int(editor.settledZoom * 4))") {
                 filmstrip.update(build: editor.currentBuild, id: editor.buildID,
-                                 duration: editor.total.seconds, width: w * zoomBase, height: trackH)
+                                 duration: editor.total.seconds, width: w * editor.settledZoom, height: trackH)
             }
         }
     }

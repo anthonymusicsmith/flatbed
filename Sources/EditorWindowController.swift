@@ -224,6 +224,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         status.addGestureRecognizer(NSClickGestureRecognizer(target: self,
                                                              action: #selector(setExactTimes(_:))))
 
+        status.toolTip = "Click to set exact In and Out times"
+        status.setAccessibilityRole(.button)
+        status.setAccessibilityHelp("Sets exact In and Out times")
+
         progress.style = .bar
         progress.isIndeterminate = false
         progress.minValue = 0
@@ -351,7 +355,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         var segs = doc.segments
         segs[i].cropOffset = .zero
         pendingSeek = now
-        doc.apply(segs, actionName: "Centre Crop")
+        doc.apply(segs, actionName: "Center Crop")
     }
 
     // MARK: - Marker sidebar
@@ -534,9 +538,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             case "o": markOut(nil)
             case "f": toggleFill(nil)
             case "m": toggleMarker(nil)
-            case "j": shuttle(forward: false)
-            case "k": player.pause(); updateStatus()
-            case "l": shuttle(forward: true)
+            case "j": shuttleBack(nil)
+            case "k": stopPlayback(nil)
+            case "l": shuttleForward(nil)
             default: return false
             }
         }
@@ -931,6 +935,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     /// L plays forward; pressing it again goes 2×, 4×, 8×. J does the same
     /// in reverse. K (or Space) stops.
+    @objc func shuttleBack(_ sender: Any?) { shuttle(forward: false) }
+    @objc func shuttleForward(_ sender: Any?) { shuttle(forward: true) }
+    @objc func stopPlayback(_ sender: Any?) { player.pause(); updateStatus() }
+
     private func shuttle(forward: Bool) {
         let r = player.rate
         var next: Float
@@ -1065,7 +1073,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         case Selector(("paste:")):
             return Clipboard.hasContent
         case Selector(("selectAll:")), #selector(markIn(_:)), #selector(markOut(_:)),
-             #selector(togglePlay(_:)):
+             #selector(togglePlay(_:)), #selector(toggleMarker(_:)),
+             #selector(shuttleBack(_:)), #selector(stopPlayback(_:)), #selector(shuttleForward(_:)):
             return !segments.isEmpty
         case #selector(toggleAutoLevel(_:)):
             if let i = Timeline.index(at: now, in: segments) {
