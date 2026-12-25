@@ -11,7 +11,7 @@ permissions:
 jobs:
   ios:
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - name: Use the newest Xcode on the machine
@@ -48,7 +48,7 @@ jobs:
           (cd /tmp/ipa && zip -qry Flatbed.ipa Payload)
           ls -la /tmp/ipa/Flatbed.ipa
       - name: Launch in simulator and take a screenshot
-        timeout-minutes: 25
+        timeout-minutes: 35
         run: |
           # Newest iOS on the machine, so the pictures match current phones.
           pick() { xcrun simctl list devices available -j | python3 -c "import json,re,sys; d=json.load(sys.stdin)['devices']; c=[(tuple(map(int,re.findall(r'\d+',k.split('iOS-')[1]))),x['udid'],x['name']) for k,v in d.items() if 'iOS-' in k for x in v if re.match(sys.argv[1],x['name'])]; b=max(c,key=lambda t:t[0]); print('Using',b[2],b[0],file=sys.stderr); print(b[1])" "$1"; }
@@ -60,17 +60,19 @@ jobs:
             DATA=$(xcrun simctl get_app_container "$UDID" org.flatbed.Flatbed data)
             mkdir -p "$DATA/Documents" && cp Tests/Fixtures/demo.mp4 "$DATA/Documents/demo.mp4"
             xcrun simctl launch "$UDID" org.flatbed.Flatbed -demo
-            sleep 20
+            # The app writes its report once the demo has loaded and played.
+            for i in $(seq 1 60); do [ -s "$DATA/Documents/demo-report.txt" ] && break; sleep 5; done
+            sleep 5
             xcrun simctl io "$UDID" screenshot "$2.png"
-            echo "--- demo report ---"; cat "$DATA/Documents/demo-report.txt" || echo "no report"
+            echo "--- $2 report ---"; cat "$DATA/Documents/demo-report.txt" || { echo "The app never finished loading the demo"; return 1; }
           }
           run 'iPhone \d+$' iphone
           xcrun simctl ui "$UDID" appearance dark
           xcrun simctl ui "$UDID" content_size accessibility-extra-large
-          sleep 4; xcrun simctl io "$UDID" screenshot iphone-dark-large.png
+          sleep 20; xcrun simctl io "$UDID" screenshot iphone-dark-large.png
           xcrun simctl ui "$UDID" content_size large
           xcrun simctl terminate "$UDID" org.flatbed.Flatbed; xcrun simctl launch "$UDID" org.flatbed.Flatbed
-          sleep 6; xcrun simctl io "$UDID" screenshot iphone-empty.png
+          sleep 30; xcrun simctl io "$UDID" screenshot iphone-empty.png
           xcrun simctl shutdown "$UDID"
           run 'iPad' ipad || echo "::warning::iPad picture failed"
       - name: Save screenshots to the screenshots branch
