@@ -37,4 +37,4 @@ One line each, newest at the bottom.
   - Both menu bars use the same order: File, Edit, View, Mark, Clip, Playback, Window, Help. Every keyboard shortcut is unchanged.
   - Mac: single-key shortcuts show at the right of the menu instead of in brackets. They're set only while a menu is open, so they can't steal typing in text boxes.
   - Left alone on purpose: ⌘E and ⌘T keep Flatbed's meaning (Apple allows this when the standard action doesn't apply); no Mac toolbar, to keep the window lightweight; Save As stays rather than Duplicate.
-- CI: the iPhone build uses Apple-silicon Macs (macos-26) and the Mac build an Intel one (macos-15-intel), so a shortage of one kind (as on 25 Dec 2026) does not block both.
+- CI stays on Intel Macs (macos-15-intel): during the 25 Dec 2026 shortage that queue moved and the Apple-silicon ones (macos-26) did not.
